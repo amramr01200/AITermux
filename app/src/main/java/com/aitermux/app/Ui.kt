@@ -21,6 +21,7 @@ import androidx.compose.foundation.gestures.calculateZoom
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -36,6 +37,7 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalLayoutDirection
@@ -46,6 +48,7 @@ import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.*
+import kotlin.reflect.KProperty
 import org.json.JSONArray
 import org.json.JSONObject
 
@@ -115,6 +118,7 @@ fun isVision(m: String) = Regex("llava|vision|vl\\b|-vl|gemma3|gpt-4o|gpt-4\\.1|
                     confirmButton = { TextButton({ copy(act, c) }) { Text(t("نسخ", "Copy"), color = Gold) } },
                     dismissButton = { TextButton({ java.io.File(act.filesDir, "crash.txt").delete(); crash = null }) { Text(t("إغلاق", "Close"), color = Gold) } })
             }
+            if (Store.askSetup) SetupDialog(act)
             Box(Modifier.fillMaxSize().background(Color.Black).pointerInput(Unit) {
                 awaitEachGesture {
                     awaitFirstDown(requireUnconsumed = false)
@@ -133,9 +137,9 @@ fun isVision(m: String) = Regex("llava|vision|vl\\b|-vl|gemma3|gpt-4o|gpt-4\\.1|
                     "preview" -> PreviewScreen(UiState.previewHtml) { screen = "chat" }
                     "lib" -> Library(act, { webUrl = it; screen = "web" }) { screen = "chat" }
                     "web" -> WebScreen(webUrl) { screen = "lib" }
-                    "add" -> SelectionContainer { AddScreen(act) { screen = "chat" } }
+                    "add" -> AddScreen(act) { screen = "chat" }
                     "lang" -> LangScreen { screen = "chat" }
-                    else -> SelectionContainer { SettingsScreen(act) { screen = "chat" } }
+                    else -> SettingsScreen(act) { screen = "chat" }
                 }
             }
         }
@@ -144,9 +148,9 @@ fun isVision(m: String) = Regex("llava|vision|vl\\b|-vl|gemma3|gpt-4o|gpt-4\\.1|
 
 @Composable fun ChatScreen(act: MainActivity, go: (String) -> Unit) {
     val scope = rememberCoroutineScope()
-    var chat by remember { mutableStateOf(Store.current) }
+    var chat by CurrentChat
     var input by remember { mutableStateOf("") }
-    var busy by remember { mutableStateOf(false) }
+    var busy by BusyDelegate
     val atts = remember { mutableStateListOf<Att>() }
     var selKey by remember { mutableStateOf<String?>(Store.selKey ?: if (Store.primaryOn) "PRIMARY" else null) }
     var pendingHtml by remember { mutableStateOf("") }
@@ -154,13 +158,16 @@ fun isVision(m: String) = Regex("llava|vision|vl\\b|-vl|gemma3|gpt-4o|gpt-4\\.1|
     var gear by remember { mutableStateOf(false) }
     var hist by remember { mutableStateOf(false) }
     var dl by remember { mutableStateOf(false) }
-    val entries = Store.provs.reversed().flatMap { p -> p.models.map { Entry(p, it) } + p.old.map { Entry(p, it, true) } }
-        .sortedBy { if (it.key == Store.star) 0 else 1 }
+    var attachMenu by remember { mutableStateOf(false) }
+    Fresh.prepare()
+    val entries = Store.provs.flatMap { p -> p.models.map { Entry(p, it) } + p.old.map { Entry(p, it, true) } }
+        .filter { !Fresh.stale(it.m) }
+        .sortedWith(compareBy<Entry>({ if (it.key == Store.star) 0 else 1 }, { Health.tier(it.key) }, { if (it.old) 1 else 0 })
+            .then(Comparator<Entry> { a, b -> cmpVer(Health.verOf(b.m), Health.verOf(a.m)) }))
     val sel = entries.firstOrNull { it.key == selKey } ?: entries.firstOrNull()
     val starE = entries.firstOrNull { it.key == Store.star }
     val cur = if (chat.title.startsWith("🤖")) (starE ?: sel) else sel
     val usePrimary = selKey == "PRIMARY" && Store.primary.isNotBlank()
-    LaunchedEffect(chat) { Store.current = chat }
     LaunchedEffect(selKey) {
         Store.selKey = selKey
         val on = selKey == "PRIMARY"
@@ -170,14 +177,18 @@ fun isVision(m: String) = Regex("llava|vision|vl\\b|-vl|gemma3|gpt-4o|gpt-4\\.1|
     val shownCount = chat.msgs.count { it.role != "system" }
     LaunchedEffect(shownCount, busy) { if (shownCount > 0) ls.scrollToItem(shownCount - 1 + (if (busy) 1 else 0)) }
 
-    val pick = rememberLauncherForActivityResult(ActivityResultContracts.GetMultipleContents()) { us ->
+    fun addUris(us: List<Uri>) {
+        var n = 0
         us.forEach { u -> runCatching {
             val mime = act.contentResolver.getType(u) ?: ""
             val name = u.lastPathSegment?.substringAfterLast('/') ?: "file"
             val b = act.contentResolver.openInputStream(u)!!.use { it.readBytes() }
-            if (b.size <= 8_000_000) atts.add(Att(name, mime, b))
+            if (b.size <= 8_000_000) { atts.add(Att(name, mime, b)); n++ }
         } }
+        if (us.isNotEmpty()) Toast.makeText(act, t("أُضيف $n من ${us.size} ملف", "Added $n of ${us.size} files"), Toast.LENGTH_SHORT).show()
     }
+    val pickImages = rememberLauncherForActivityResult(ActivityResultContracts.PickMultipleVisualMedia(12)) { us -> addUris(us) }
+    val pickFiles = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { us -> addUris(us) }
     val stt = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { r ->
         r.data?.getStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS)?.firstOrNull()?.let { input = (input + " " + it).trim() }
     }
@@ -187,6 +198,30 @@ fun isVision(m: String) = Regex("llava|vision|vl\\b|-vl|gemma3|gpt-4o|gpt-4\\.1|
             .also { Toast.makeText(act, if (it.isSuccess) "✓" else "✗", Toast.LENGTH_SHORT).show() }
     }
 
+    fun retry(m: Msg) {
+        val ix = chat.msgs.indexOfFirst { it === m }
+        if (ix < 0) return
+        val prevUser = chat.msgs.subList(0, ix).lastOrNull { it.role == "user" && !it.off }
+        val ms = chat.msgs.toMutableList()
+        ms[ix] = m.copy(off = true)
+        if (prevUser != null) {
+            val pi = ms.indexOfFirst { it === prevUser }
+            if (pi >= 0) ms[pi] = prevUser.copy(off = true)
+            input = prevUser.text.substringBefore("\n\n[").trim()
+        }
+        chat = chat.copy(msgs = ms)
+        Store.upsert(chat)
+        Toast.makeText(act, t("استُبعد الرد. غيّر النموذج من الأعلى ثم اضغط إرسال.", "Reply excluded. Change the model above, then press send."), Toast.LENGTH_LONG).show()
+    }
+
+    fun stop() {
+        Api.http.dispatcher.cancelAll()
+        Store.job?.cancel()
+        busy = false
+        chat = chat.copy(msgs = chat.msgs + Msg("assistant", "⚠ " + t("أُوقف الطلب", "Request stopped")), ts = System.currentTimeMillis())
+        Store.upsert(chat)
+    }
+
     fun send() {
         val text = input.trim()
         if ((text.isEmpty() && atts.isEmpty()) || busy) return
@@ -194,28 +229,50 @@ fun isVision(m: String) = Regex("llava|vision|vl\\b|-vl|gemma3|gpt-4o|gpt-4\\.1|
         if (!usePrimary && e == null) { Toast.makeText(act, t("أضف مزوداً أولاً من الترس ← الإضافة", "Add a provider first (gear → Add)"), Toast.LENGTH_LONG).show(); return }
         var body = text
         val imgs = mutableListOf<String>()
+        var budget = 60000
+        val unread = mutableListOf<String>()
         atts.forEach { a ->
-            when {
-                a.mime.startsWith("image") -> imgs.add(Base64.encodeToString(a.bytes, Base64.NO_WRAP))
-                a.mime.startsWith("text") || a.name.substringAfterLast('.').lowercase() in listOf("txt", "md", "json", "csv", "kt", "py", "js", "xml", "html", "log") ->
-                    body += "\n\n[${a.name}]\n" + String(a.bytes).take(20000)
-                else -> body += "\n[📎 ${a.name} (${a.mime})]"
+            if (a.mime.startsWith("image")) imgs.add(Base64.encodeToString(a.bytes, Base64.NO_WRAP))
+            else {
+                val tx = readAttachment(act, a)
+                if (tx != null && tx.isNotBlank()) {
+                    val cut = tx.take(minOf(20000, budget)); budget -= cut.length
+                    body += "\n\n[${a.name}]\n" + cut + (if (cut.length < tx.length) "\n…[" + t("اقتُطع النص لطوله", "text truncated") + "]" else "")
+                } else unread.add(a.name)
             }
         }
+        if (unread.isNotEmpty()) body += "\n[📎 " + unread.joinToString(", ") + " — " + t("تعذّرت قراءة المحتوى", "content could not be read") + "]"
         val label = body + if (imgs.isNotEmpty()) "\n[🖼 ×${imgs.size}]" else ""
         val h = chat.msgs + Msg("user", label)
-        val clean = h.filterNot { it.role == "assistant" && it.text.startsWith("⚠") }
-        val hCall = if (Store.design) clean.dropLast(1) + Msg("user", DESIGN_PREFIX + label) else clean
+        val clean = h.filterNot { it.off || (it.role == "assistant" && it.text.startsWith("⚠")) }
+        val base = if (chat.title.startsWith("🤖")) listOf(Msg("system", assistantPrompt())) + clean.filter { it.role != "system" } else clean
+        val hCall = if (Store.design) base.dropLast(1) + Msg("user", DESIGN_PREFIX + label) else base
         chat = chat.copy(title = chat.title.ifBlank { text.take(30).ifBlank { t("محادثة", "Chat") } }, msgs = h, ts = System.currentTimeMillis())
         Store.upsert(chat)
         input = ""; atts.clear(); busy = true
-        scope.launch {
-            val r: Result<String> = if (usePrimary) primaryCall(act, hCall, imgs) else callRoute(act, e!!.p, e.m, hCall, imgs)
-            val reply = r.getOrElse { val m = it.message ?: it.toString(); "⚠ \u2066" + (if (e != null && !usePrimary) "[" + e.p.name + "] " else "") + m + "\u2069" + (if (m.contains("timeout", true) || m.contains("timed out", true)) "\n" + t("الخادم لا يرد: غالباً أندرويد جمّد Termux أو أنهى عمليته. اترك Termux مفتوحاً، وفعّل Wake lock، واستثنه من توفير البطارية.", "Server not responding: Android probably froze or killed Termux. Keep Termux open, enable Wake lock, exempt it from battery saving.") else "") + (if (m.contains("unsupported", true)) "\n" + t("هذا النموذج لا يدعم الدردشة النصية (قد يكون نموذج صور أو فيديو أو صوت). اختر نموذج نص من القائمة.", "This model does not support text chat (it may be an image, video or audio model). Pick a text model.") else "") + (if (m.contains("HTTP 5") || m.contains("invalid character")) "\n" + t("هذا عطل من جهة المزود وليس من التطبيق (غالباً مؤقت). جرّب نموذجاً آخر أو أعد المحاولة لاحقاً.", "This is a provider-side failure, not the app (usually temporary). Try another model or retry later.") else "") }
-            chat = chat.copy(msgs = chat.msgs + Msg("assistant", reply), ts = System.currentTimeMillis())
-            Store.upsert(chat); busy = false
+        val chatId = chat.id
+        Bg.begin(act.applicationContext)
+        Store.job = Store.appScope.launch {
+            var hCall2 = hCall
+            var imgs2: List<String> = imgs
+            if (imgs.isNotEmpty() && !usePrimary && e != null && !isVision(e.m)) {
+                val d = describeImages(act, imgs)
+                if (d != null) {
+                    imgs2 = emptyList()
+                    hCall2 = hCall.dropLast(1) + hCall.last().copy(text = hCall.last().text + "\n\n[" + t("وصف الصورة بواسطة ", "Image described by ") + d.first + "]\n" + d.second.take(4000))
+                }
+            }
+            val r: Result<String> = if (usePrimary) primaryCall(act, hCall2, imgs2) else callRoute(act, e!!.p, e.m, hCall2, imgs2)
+            if (!usePrimary && e != null) Health.record(e.p, e.m, r)
+            val reply = r.getOrElse { val m = it.message ?: it.toString(); val loc = e != null && !usePrimary && ("127.0.0.1" in e.p.url || "localhost" in e.p.url || e.p.url.startsWith("termux:")); "⚠ \u2066" + (if (e != null && !usePrimary) "[" + e.p.name + "] " else "") + m + "\u2069" + (if (m.contains("timeout", true) || m.contains("timed out", true)) "\n" + (if (loc) t("الخادم المحلي لا يرد: غالباً أندرويد جمّد Termux أو أنهى عمليته. اترك Termux مفتوحاً، وفعّل Wake lock، واستثنه من توفير البطارية.", "Local server not responding: Android probably froze or killed Termux. Keep Termux open, enable Wake lock, exempt it from battery saving.") else t("المزود لم يرد في الوقت المحدد (دقيقتان). النموذج بطيء أو مشغول أو الشبكة ضعيفة: جرّب نموذجاً أسرع (flash أو mini) أو أعد المحاولة.", "The provider did not answer in time (2 min). The model is slow or busy, or the network is weak: try a faster model (flash/mini) or retry.")) else "") + (if (m.contains("unsupported", true)) "\n" + t("هذا النموذج لا يدعم الدردشة النصية (قد يكون نموذج صور أو فيديو أو صوت). اختر نموذج نص من القائمة.", "This model does not support text chat (it may be an image, video or audio model). Pick a text model.") else "") + (if (m.contains("HTTP 5") || m.contains("invalid character")) "\n" + t("هذا عطل من جهة المزود وليس من التطبيق (غالباً مؤقت). جرّب نموذجاً آخر أو أعد المحاولة لاحقاً.", "This is a provider-side failure, not the app (usually temporary). Try another model or retry later.") else "") }
+            val base = if (Store.current.id == chatId) Store.current else (Store.chats.firstOrNull { it.id == chatId } ?: run { Store.busy = false; return@launch })
+            val upd = base.copy(msgs = base.msgs + Msg("assistant", reply), ts = System.currentTimeMillis())
+            if (Store.current.id == chatId) Store.current = upd
+            Store.upsert(upd); Store.busy = false
             if (Store.speak && r.isSuccess) act.say(reply)
+            if (!Store.visible) Notif.ready(act.applicationContext, reply)
         }
+        Store.job?.invokeOnCompletion { Bg.end(act.applicationContext) }
     }
 
     Column(Modifier.fillMaxSize().imePadding()) {
@@ -254,15 +311,24 @@ fun isVision(m: String) = Regex("llava|vision|vl\\b|-vl|gemma3|gpt-4o|gpt-4\\.1|
             items(chat.msgs.filter { it.role != "system" }) { m ->
                 val me = m.role == "user"
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = if (me) Arrangement.Start else Arrangement.End) {
-                    Box(Modifier.widthIn(max = 520.dp).background(if (me) Sf else Color(0xFF1E1A0C), RoundedCornerShape(12.dp))
+                    Box(Modifier.widthIn(max = 520.dp).alpha(if (m.off) .45f else 1f).background(if (me) Sf else Color(0xFF1E1A0C), RoundedCornerShape(12.dp))
                         .border(1.dp, Gold.copy(alpha = if (me) .8f else .3f), RoundedCornerShape(12.dp)).padding(10.dp)) {
                         Column {
+                            if (m.off) G("🚫 " + t("مستبعد من سياق النموذج", "Excluded from the model context"), 11, color = Gold)
                             SelectionContainer { G(m.text) }
                             val hz = if (me) null else extractHtml(m.text)
                             if (hz != null) Row {
                                 TextButton({ UiState.previewHtml = hz; go("preview") }) { Text(t("معاينة", "Preview"), color = Gold) }
                                 TextButton({ pendingHtml = hz; saveHtml.launch("design.html") }) { Text(t("حفظ HTML", "Save HTML"), color = Gold) }
-                                TextButton({ copy(act, hz) }) { Text(t("نسخ", "Copy"), color = Gold) }
+                                TextButton({ copy(act, hz) }) { Text(t("نسخ الكود", "Copy code"), color = Gold) }
+                            }
+                            Row {
+                                TextButton({ copy(act, m.text) }) { Text(t("نسخ", "Copy"), color = Gold, fontSize = fs(12)) }
+                                TextButton({
+                                    chat = chat.copy(msgs = chat.msgs.map { x -> if (x === m) x.copy(off = !x.off) else x })
+                                    Store.upsert(chat)
+                                }) { Text(if (m.off) t("↩ تضمين", "↩ Include") else t("🚫 استبعاد", "🚫 Exclude"), color = Gold, fontSize = fs(12)) }
+                                if (!me) TextButton({ retry(m) }) { Text(t("↻ بنموذج آخر", "↻ Other model"), color = Gold, fontSize = fs(12)) }
                             }
                         }
                     }
@@ -274,7 +340,17 @@ fun isVision(m: String) = Regex("llava|vision|vl\\b|-vl|gemma3|gpt-4o|gpt-4\\.1|
             atts.toList().forEach { a -> AssistChip({ atts.remove(a) }, label = { Text("📎 " + short(a.name) + " ✕", color = Tx) }, modifier = Modifier.padding(end = 4.dp)) }
         }
         Row(Modifier.fillMaxWidth().padding(6.dp), verticalAlignment = Alignment.CenterVertically) {
-            IconButton({ pick.launch("*/*") }) { Icon(Icons.Default.AttachFile, null, tint = Gold) }
+            Box {
+                IconButton({ attachMenu = true }) { Icon(Icons.Default.AttachFile, null, tint = Gold) }
+                DropdownMenu(attachMenu, { attachMenu = false }, containerColor = Sf) {
+                    DropdownMenuItem(text = { G("🖼 " + t("صور (اختيار متعدد)", "Photos (multi-select)"), 14) },
+                        onClick = { attachMenu = false; pickImages.launch(androidx.activity.result.PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) })
+                    DropdownMenuItem(text = { G("📎 " + t("ملفات (اختيار متعدد)", "Files (multi-select)"), 14) },
+                        onClick = { attachMenu = false; pickFiles.launch(arrayOf("*/*")) })
+                    if (atts.isNotEmpty()) DropdownMenuItem(text = { G("🗑 " + t("مسح كل المرفقات", "Clear all attachments") + " (" + atts.size + ")", 14) },
+                        onClick = { attachMenu = false; atts.clear() })
+                }
+            }
             IconButton({
                 stt.launch(Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
                     .putExtra(RecognizerIntent.EXTRA_LANGUAGE, if (Store.lang == "ar") "ar" else "en"))
@@ -282,7 +358,7 @@ fun isVision(m: String) = Regex("llava|vision|vl\\b|-vl|gemma3|gpt-4o|gpt-4\\.1|
             OutlinedTextField(input, { input = it }, Modifier.weight(1f), maxLines = 5,
                 placeholder = { Text(t("اكتب رسالتك…", "Type a message…")) },
                 colors = OutlinedTextFieldDefaults.colors(focusedBorderColor = Gold, unfocusedBorderColor = Gold.copy(alpha = .5f), focusedTextColor = Tx, unfocusedTextColor = Tx, cursorColor = Gold))
-            IconButton({ send() }) { Icon(Icons.AutoMirrored.Filled.Send, null, tint = Gold) }
+            IconButton({ if (busy) stop() else send() }) { Icon(if (busy) Icons.Default.Stop else Icons.AutoMirrored.Filled.Send, null, tint = Gold) }
         }
     }
 
@@ -299,15 +375,21 @@ fun isVision(m: String) = Regex("llava|vision|vl\\b|-vl|gemma3|gpt-4o|gpt-4\\.1|
                         TextButton({ selKey = "PRIMARY"; menu = false }) { G("⭐ " + t("الأساسي: ", "Primary: ") + Store.primary + " (" + routesFor(Store.primary).count { enabledRoute(it) } + ")", 14, true, Gold) }
                     }
                     item { TextButton({ menu = false; go("primary") }) { G("⚙ " + t("إعداد النموذج الأساسي", "Primary model settings"), 13) } }
-                    items(shownE) { e ->
+                    itemsIndexed(shownE) { ix, e ->
                         val n = counts[e.m] ?: 1
                         val idx = if (n > 1) entries.filter { it.m == e.m }.indexOf(e) + 1 else 0
+                        val tr = Health.tier(e.key)
+                        Column {
+                            if (ix == 0 || Health.tier(shownE[ix - 1].key) != tr)
+                                G(when (tr) { 0 -> t("✓ تعمل", "✓ Working"); 1 -> t("◌ لم تُجرَّب", "◌ Untested"); else -> t("⛔ غير صالحة الآن", "⛔ Unusable now") }, 13, true, Gold, Modifier.padding(top = 6.dp))
                         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                             TextButton({ selKey = e.key; menu = false }, Modifier.weight(1f)) {
                                 G((if (e.key == Store.star) "★ " else "") + (if (e.old) "⌛ " else "") + (if (e.p.kind == "termux") "T  " else "") + short(e.m) + (if (n > 1) "  ($idx) ${short(e.p.name)}" else "") + (if (isVision(e.m)) "  👁" else ""), 14, maxLines = 2)
                             }
                             IconButton({ Store.star = if (Store.star == e.key) null else e.key; Store.save() }) { Icon(if (Store.star == e.key) Icons.Default.Star else Icons.Default.StarBorder, null, tint = Gold) }
                             IconButton({ Store.hideModel(e.p.id, e.m) }) { Icon(Icons.Default.Delete, null, tint = Gold) }
+                        }
+                            if (tr == 2) G(Health.reasonShort(e.key), 11, color = Gold.copy(alpha = .7f))
                         }
                     }
                 }
@@ -382,11 +464,11 @@ fun isVision(m: String) = Regex("llava|vision|vl\\b|-vl|gemma3|gpt-4o|gpt-4\\.1|
             item { Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) { G(t("المزودون", "Providers"), 17, true, Gold, Modifier.weight(1f)); GBtn("+ " + t("إضافة مزود خدمة", "Add provider")) { addP = true } } }
             items(Store.provs.toList()) { p ->
                 Column(Modifier.fillMaxWidth().border(1.dp, Gold.copy(alpha = .5f), RoundedCornerShape(10.dp)).padding(8.dp)) {
-                    SelectionContainer { Column {
-                        G(p.name + (if (p.kind == "termux") "  [T]" else ""), 16, true)
+                    Column {
+                        G(p.name + (if (p.kind == "termux") "  [T]" else "") + (if (Store.essential(p)) "  ⚡" else ""), 16, true)
                         G(p.url, 13); G("🔑 " + p.key, 13); G(t("النماذج: ", "Models: ") + p.models.size + (if (p.old.isNotEmpty()) " (+${p.old.size} ⌛)" else ""), 12, color = Gold)
                         if (p.start.isNotBlank()) G("▶ " + p.start, 12)
-                    } }
+                    }
                     Row {
                         IconButton({ copy(act, "${p.name}\n${p.url}\n${p.key}") }) { Icon(Icons.Default.ContentCopy, null, tint = Gold) }
                         IconButton({ editP = p }) { Icon(Icons.Default.Edit, null, tint = Gold) }
@@ -403,7 +485,7 @@ fun isVision(m: String) = Regex("llava|vision|vl\\b|-vl|gemma3|gpt-4o|gpt-4\\.1|
             item { if (Store.tools.any { it.url.startsWith("termux:") }) GBtn(t("حذف أدوات Termux المفهرسة", "Remove indexed Termux tools") + " (" + Store.tools.count { it.url.startsWith("termux:") } + ")") { delTermuxTools = true } }
             items(Store.tools.toList()) { x ->
                 Column(Modifier.fillMaxWidth().border(1.dp, Gold.copy(alpha = .5f), RoundedCornerShape(10.dp)).padding(8.dp)) {
-                    SelectionContainer { Column { G(x.name, 16, true); G(x.url, 13); G("🔑 " + x.key, 13) } }
+                    Column { G(x.name, 16, true); G(x.url, 13); G("🔑 " + x.key, 13) }
                     Row {
                         IconButton({ copy(act, "${x.name}\n${x.url}\n${x.key}") }) { Icon(Icons.Default.ContentCopy, null, tint = Gold) }
                         IconButton({ editT = x }) { Icon(Icons.Default.Edit, null, tint = Gold) }
@@ -420,7 +502,7 @@ fun isVision(m: String) = Regex("llava|vision|vl\\b|-vl|gemma3|gpt-4o|gpt-4\\.1|
     if (addT) Ask(t("إضافة أداة", "Add tool"), listOf(t("الاسم", "Name") to "", "URL" to "", t("كلمة المرور (اختياري)", "Password (optional)") to ""),
         { v -> if (v[1].isNotBlank()) { Store.tools.add(Tool(uid(), v[0].ifBlank { Store.hostOf(v[1]) }, v[1].trim(), v[2].trim())); Store.save() }; addT = false }, { addT = false })
     editP?.let { p -> Ask(t("تعديل", "Edit"), listOf(t("الاسم", "Name") to p.name, "URL" to p.url, t("المفتاح", "Key") to p.key, t("أمر التشغيل (اختياري)", "Start command (optional)") to p.start),
-        { v -> val i = Store.provs.indexOfFirst { it.id == p.id }; if (i >= 0) Store.provs[i] = p.copy(name = v[0], url = v[1], key = v[2], start = v[3]); Store.save(); editP = null }, { editP = null }) }
+        { v -> val i = Store.provs.indexOfFirst { it.id == p.id }; if (i >= 0) Store.provs[i] = p.copy(name = v[0], url = v[1], key = v[2], start = v[3]).also { Store.provState.remove(p.id) }; Store.save(); editP = null }, { editP = null }) }
     editT?.let { x -> Ask(t("تعديل", "Edit"), listOf(t("الاسم", "Name") to x.name, "URL" to x.url, t("المفتاح", "Key") to x.key),
         { v -> val i = Store.tools.indexOfFirst { it.id == x.id }; if (i >= 0) Store.tools[i] = x.copy(name = v[0], url = v[1], key = v[2]); Store.save(); editT = null }, { editT = null }) }
     delP?.let { p -> Confirm(t("حذف ${p.name}؟", "Delete ${p.name}?"), { Store.provs.remove(p); Store.save(); delP = null }, { delP = null }) }
@@ -434,7 +516,7 @@ fun isVision(m: String) = Regex("llava|vision|vl\\b|-vl|gemma3|gpt-4o|gpt-4\\.1|
     Column(Modifier.fillMaxWidth().padding(vertical = 4.dp).border(1.dp, Gold.copy(alpha = .6f), RoundedCornerShape(10.dp)).padding(10.dp)) {
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
             G(title, 17, true, Gold, Modifier.weight(1f))
-            GBtn("+ " + t("إضافة جديد", "Add new")) { open = !open }
+            GBtn((if (open) "▲ " + t("إغلاق", "Close") else "▼ " + t("فتح", "Open"))) { open = !open }
         }
         if (open) content()
     }
@@ -451,6 +533,8 @@ fun isVision(m: String) = Regex("llava|vision|vl\\b|-vl|gemma3|gpt-4o|gpt-4\\.1|
             toast(if (r == null) t("لا رد من Termux", "No reply from Termux") else (if (r.first == 0) "✓ " else "✗ ") + r.second.takeLast(200))
         }
     }
+    var addTool by remember { mutableStateOf(false) }
+    if (addTool) AddToolDialog(act) { addTool = false }
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(bottom = 24.dp)) {
         Bar(t("الإضافة", "Add"), back)
         Column(Modifier.padding(horizontal = 10.dp)) {
@@ -469,6 +553,7 @@ fun isVision(m: String) = Regex("llava|vision|vl\\b|-vl|gemma3|gpt-4o|gpt-4\\.1|
                         "CometAPI" to "https://api.cometapi.com/v1",
                         "Dify" to "https://api.dify.ai/v1",
                         "NVIDIA" to "https://integrate.api.nvidia.com/v1",
+                        "Dahl" to "https://inference.dahl.global/v1",
                         "Groq" to "https://api.groq.com/openai/v1",
                         "OpenRouter" to "https://openrouter.ai/api/v1",
                         "Gemini" to "https://generativelanguage.googleapis.com/v1beta/openai",
@@ -494,13 +579,28 @@ fun isVision(m: String) = Regex("llava|vision|vl\\b|-vl|gemma3|gpt-4o|gpt-4\\.1|
                     val p = Prov(uid(), n.ifBlank { Store.hostOf(u) }, u.trim(), k.trim(), kind, emptyList())
                     scope.launch {
                         val r = withContext(Dispatchers.IO) { runCatching { Api.models(p) } }
-                        r.onSuccess { Store.provs.add(p.copy(models = it)); Store.save(); toast("✓ ${it.size} " + t("نموذج", "models")); n = ""; u = ""; k = "" }
+                        r.onSuccess { Store.provs.add(p.copy(models = it)); Store.save(); toast("✓ ${it.size} " + t("نموذج", "models")); n = ""; u = ""; k = ""; scope.launch { val lm = linkAutoPush(p); if (lm.isNotBlank()) toast(lm.trim()) } }
                             .onFailure { toast("✗ " + it.message) }
                     }
                 }
             }
             // 2) Termux
             Sec(t("جلب من Termux", "Fetch from Termux")) {
+                var scanOut by remember { mutableStateOf<String?>(null) }
+                scanOut?.let { o ->
+                    AlertDialog(onDismissRequest = { scanOut = null }, containerColor = Sf,
+                        title = { G(t("ما يعمل في Termux", "Running in Termux"), 18, true, Gold) },
+                        text = { Column(Modifier.verticalScroll(rememberScrollState())) { SelectionContainer { G(o, 14) } } },
+                        confirmButton = { TextButton({ scanOut = null }) { Text(t("إغلاق", "Close"), color = Gold) } })
+                }
+                GBtn(t("فحص كل ما يعمل في Termux وحفظه في المكتبة", "Scan everything running in Termux & save it")) {
+                    scope.launch {
+                        scanOut = t("جارٍ الفحص…", "Scanning…")
+                        val r = scanLocal(act)
+                        scanOut = if (r.isEmpty()) t("لم أجد خادماً يعمل الآن. شغّل الأداة في Termux ثم أعد الفحص.", "No running server found. Start the tool in Termux and scan again.") else r.joinToString("\n")
+                    }
+                }
+                G(t("أو أدخل رابطاً يدوياً:", "Or enter a URL manually:"), 13)
                 var u by remember { mutableStateOf("http://127.0.0.1:11434") }; var k by remember { mutableStateOf("") }
                 F("URL", u) { u = it }; F(t("كلمة المرور (اختياري)", "Password (optional)"), k, true) { k = it }
                 GBtn(t("تشغيل وجلب النماذج", "Start & fetch models")) {
@@ -526,56 +626,17 @@ fun isVision(m: String) = Regex("llava|vision|vl\\b|-vl|gemma3|gpt-4o|gpt-4\\.1|
                 }
             }
             // 3) Tools
-            Sec(t("جلب أدوات", "Fetch tools")) {
-                G(t("برامج Termux (تثبيت / تشغيل بزر واحد):", "Termux programs (install / run):"), 14)
-                listOf("ollama" to "ollama serve", "git" to "git --version", "python" to "python --version", "nodejs" to "node --version", "curl" to "curl --version", "openssh" to "sshd").forEach { (pkg, run) ->
-                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                        G(pkg, 15, true, modifier = Modifier.weight(1f))
-                        TextButton({
-                            toast(t("بدأ التثبيت… قد يستغرق دقائق", "Installing… may take minutes"))
-                            scope.launch {
-                                val r = Termux.execWait(act, "set -o pipefail; pkg install -y $pkg 2>&1 | tail -n 4", 600000)
-                                if (r == null) toast(t("تعذّر الوصول إلى Termux: تأكد من allow-external-apps وصلاحية تشغيل الأوامر", "Cannot reach Termux: check allow-external-apps and the run-commands permission"))
-                                else if (r.first == 0) { if (Store.tools.none { it.url == "termux:$pkg" }) { Store.tools.add(Tool(uid(), pkg, "termux:$pkg", "")); Store.save() }; toast("✓ $pkg") }
-                                else toast("✗ $pkg\n" + r.second.takeLast(300))
-                            }
-                        }) { Text(t("تثبيت", "Install"), color = Gold) }
-                        TextButton({ toast(if (Termux.run(act, "nohup $run >/dev/null 2>&1 &")) t("تم التشغيل", "Started") else t("تعذّر الوصول إلى Termux", "Cannot reach Termux")) }) { Text(t("تشغيل", "Run"), color = Gold) }
-                    }
-                }
-                GBtn(t("جلب البرامج المثبتة في Termux", "Fetch programs installed in Termux")) {
-                    scope.launch {
-                        val r = Termux.execWait(act, "apt-mark showmanual 2>/dev/null")
-                        if (r == null || r.first != 0) toast("✗ " + (r?.second ?: t("لا رد من Termux", "No reply from Termux")))
-                        else {
-                            var n = 0
-                            r.second.lines().map { it.trim() }.filter { it.isNotEmpty() && !it.contains(' ') && !it.startsWith("lib") && it !in BASE_PKGS }.forEach { pkg ->
-                                if (Store.tools.none { it.url == "termux:$pkg" }) { Store.tools.add(Tool(uid(), pkg, "termux:$pkg", "")); n++ }
-                            }
-                            Store.save(); toast("✓ $n")
-                        }
-                    }
-                }
-                GBtn(t("إضافة Claude Code (عبر Ollama)", "Add Claude Code (via Ollama)")) {
-                    scope.launch {
-                        toast(t("جارٍ الفحص…", "Checking…"))
-                        val r = Termux.execWait(act, "proot-distro login ubuntu -- /root/.local/bin/claude --version", 180000)
-                        if (r != null && r.first == 0 && r.second.isNotBlank()) {
-                            if (Store.provs.none { it.url == "termux:claude" })
-                                Store.provs.add(Prov(uid(), "Claude Code", "termux:claude", "", "claudecode", Api.models(Prov("", "", "termux:claude", "", "claudecode", emptyList()))))
-                            Store.save(); toast("✓ " + r.second.take(60))
-                        } else toast("✗ " + (r?.second ?: t("لا رد من Termux", "No reply from Termux")))
-                    }
-                }
-                HorizontalDivider(color = Gold.copy(alpha = .4f), modifier = Modifier.padding(vertical = 6.dp))
-                G(t("أداة للنموذج (رابط):", "Model tool (URL):"), 14)
-                var n by remember { mutableStateOf("") }; var u by remember { mutableStateOf("") }; var k by remember { mutableStateOf("") }
-                F(t("الاسم", "Name"), n) { n = it }; F("URL", u) { u = it }; F(t("كلمة المرور (اختياري)", "Password (optional)"), k, true) { k = it }
-                GBtn(t("إضافة", "Add")) { if (u.isNotBlank()) { Store.tools.add(Tool(uid(), n.ifBlank { Store.hostOf(u) }, u.trim(), k.trim())); Store.save(); n = ""; u = ""; k = ""; toast("✓") } }
+            Sec(t("إضافة أداة", "Add a tool")) {
+                G(t("الأدوات المُدارة: FreeLLMAPI وOmniRoute وKilo (من قسم أدوات CLI). أضف أي أداة أخرى برابطها وأمر تشغيلها.", "Managed tools: FreeLLMAPI, OmniRoute and Kilo (CLI tools section). Add any other tool with its URL and start command."), 13)
+                GBtn("+ " + t("إضافة أداة", "Add tool")) { addTool = true }
             }
             // CLI tools
             Sec(t("أدوات CLI (تثبيت وتحديث وتشغيل)", "CLI tools (install, update, run)")) {
                 G(t("تعمل داخل Ubuntu في Termux، وقد يستغرق التثبيت دقائق. التشغيل التفاعلي ينسخ الأمر ويفتح Termux لتلصقه.", "They run inside Ubuntu in Termux; installing may take minutes. Interactive run copies the command and opens Termux for you to paste."), 13)
+                GBtn("+ " + t("إضافة أداة", "Add tool")) { addTool = true }
+                GBtn(t("تجهيز Ubuntu وبيئة proot-distro", "Prepare Ubuntu & proot-distro"), Modifier.padding(top = 4.dp)) {
+                    runCli(t("جارٍ تجهيز Ubuntu", "Preparing Ubuntu"), "pkg install -y proot-distro && (proot-distro login ubuntu -- true 2>/dev/null || proot-distro install ubuntu)", 2400000, true)
+                }
                 GBtn(t("تثبيت الجميع (بالتتابع)", "Install all (in order)")) {
                     scope.launch {
                         for (c in CLIS) {
@@ -596,7 +657,7 @@ fun isVision(m: String) = Regex("llava|vision|vl\\b|-vl|gemma3|gpt-4o|gpt-4\\.1|
                             if (c.chat || c.gateway.isNotEmpty()) TextButton({ scope.launch { toast(t("جارٍ الربط…", "Linking…")); toast(linkCli(act, c)) } }) { Text(t("ربط بالتطبيق", "Link to app"), color = Gold, fontWeight = FontWeight.Bold) }
                             if (c.gateway.isNotEmpty()) {
                                 TextButton({ Termux.run(act, c.start); toast(t("بدأ تشغيل الخادم… انتظر قليلاً", "Server starting… wait a moment")) }) { Text(t("تشغيل الخادم", "Start server"), color = Gold) }
-                                TextButton({ runCatching { act.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(c.dash))) } }) { Text(t("لوحة التحكم", "Dashboard"), color = Gold) }
+                                TextButton({ if (c.name == "FreeLLMAPI") Store.appScope.launch { openFreeDashboard(act) } else runCatching { act.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(c.dash))) } }) { Text(t("لوحة التحكم", "Dashboard"), color = Gold) }
                                 if (c.name == "OmniRoute") TextButton({ scope.launch { toast(t("جارٍ الربط…", "Linking…")); toast(linkClaudeOmni(act)) } }) { Text(t("Claude Code عبر OmniRoute", "Claude Code via OmniRoute"), color = Gold, fontWeight = FontWeight.Bold) }
                                 TextButton({ scope.launch { toast(addGateway(act, c)) } }) { Text(t("إضافة كمزود", "Add as provider"), color = Gold) }
                             }
@@ -672,13 +733,39 @@ fun isVision(m: String) = Regex("llava|vision|vl\\b|-vl|gemma3|gpt-4o|gpt-4\\.1|
                 GBtn(t("تشغيل الآن", "Start now")) { Termux.run(act, Termux.START) }
             }
             if (status.isNotBlank()) G(status, 14, modifier = Modifier.padding(top = 6.dp))
+            GBtn(t("تشغيل الأساسيات الآن (Ollama وFreeLLMAPI وOmniRoute)", "Start essentials now (Ollama, FreeLLMAPI, OmniRoute)"), Modifier.padding(top = 6.dp)) {
+                Store.appScope.launch { diag = t("جارٍ التشغيل… قد يستغرق دقيقتين أو أكثر", "Starting… may take 2+ minutes"); diag = startEssentials(act) }
+            }
             GBtn(t("فحص الاتصال بـ Termux والأدوات", "Check Termux & tools connection")) {
                 scope.launch { diag = t("جارٍ الفحص…", "Checking…"); diag = diagnose(act) }
             }
             GBtn(t("استرجاع النماذج المحذوفة (${Store.hidden.size})", "Restore deleted models (${Store.hidden.size})")) { Store.hidden.clear(); Store.save() }
+            SetupCards(act) { diag = it }
+            G(t("الوضع الموحد (المنفذ 3001)", "Unified mode (port 3001)"), 17, true, Gold, Modifier.padding(top = 16.dp))
+            G(t("يعمل FreeLLMAPI وحده تلقائياً عند فتح التطبيق. أضف Ollama وOmniRoute وأي أداة كـ«نقطة نهاية OpenAI مخصصة» في لوحته، فتظهر كلها عبر 3001 ولا يعمل في Termux غير خادم واحد. ويُشغَّل Ollama تلقائياً فقط عند استخدام أحد نماذجه.", "Only FreeLLMAPI starts automatically. Add Ollama, OmniRoute and any tool as a custom OpenAI-compatible endpoint in its dashboard, so everything appears through 3001 and only one server runs in Termux. Ollama starts only when one of its models is used."), 13)
+            GBtn(t("نسخ رابط Ollama", "Copy Ollama URL"), Modifier.padding(top = 4.dp)) { copy(act, "http://127.0.0.1:11434/v1") }
+            GBtn(t("نسخ رابط OmniRoute", "Copy OmniRoute URL"), Modifier.padding(top = 4.dp)) { copy(act, "http://127.0.0.1:20128/v1") }
+            GBtn(t("فتح لوحة FreeLLMAPI", "Open FreeLLMAPI dashboard"), Modifier.padding(top = 4.dp)) { Store.appScope.launch { openFreeDashboard(act) } }
+            Fresh.prepare()
+            G(t("النماذج الجديدة فقط", "Newest models only"), 17, true, Gold, Modifier.padding(top = 16.dp))
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                G(t("إخفاء النماذج القديمة تلقائياً", "Auto-hide older models"), 15, modifier = Modifier.weight(1f))
+                Switch(Store.hideOld, { Store.hideOld = it; Store.save() }, colors = SwitchDefaults.colors(checkedTrackColor = Gold, checkedThumbColor = Color.Black))
+            }
+            G(t("أقل رقم جيل يبقى ظاهراً لكل عائلة (فارغ = الأحدث تلقائياً). النماذج التي لا يُعرف جيلها تبقى ظاهرة.", "Lowest generation kept per family (blank = newest automatically). Models with no clear generation stay visible."), 12)
+            Fresh.families().forEach { f ->
+                val hid = Store.provs.sumOf { p -> p.models.count { m -> Fresh.parse(m)?.first == f && Fresh.stale(m) } }
+                F(f + "  (" + hid + " " + t("مخفي", "hidden") + ")", Store.famMin[f] ?: "") { v -> Store.famMin[f] = v.filter { it.isDigit() }.take(1); Store.save() }
+            }
+            GBtn(t("استرجاع الحدود الافتراضية", "Restore default limits")) { Store.famMin.clear(); for (f in Fresh.FAMILIES) Store.famMin[f] = Fresh.DEFAULTS[f] ?: ""; Store.save() }
+            G(t("حالة المزودين", "Providers status"), 17, true, Gold, Modifier.padding(top = 16.dp))
+            GBtn(t("إعادة فحص الكل", "Re-check all")) { scope.launch { diag = t("جارٍ الفحص…", "Checking…"); diag = linkAll(act) } }
+            GBtn(t("تنظيف المكرر والمزودين الخاطئين", "Clean duplicates & bad providers"), Modifier.padding(top = 4.dp)) { val n = Store.dedupe(); Toast.makeText(act, "✓ $n", Toast.LENGTH_SHORT).show() }
+            GBtn(t("تحديث كل الأدوات", "Update all tools"), Modifier.padding(top = 4.dp)) { scope.launch { diag = t("جارٍ التحديث… قد يستغرق دقائق", "Updating… may take minutes"); diag = updateAllTools(act) } }
+            Store.provs.toList().forEach { p -> ProviderStatusRow(act, p) }
             G(t("تفعيل التحكم بـ Termux (مرة واحدة)", "Enable Termux control (once)"), 17, true, Gold, Modifier.padding(top = 16.dp))
-            G(t("1) في Termux نفّذ:\nmkdir -p ~/.termux && echo \"allow-external-apps=true\" >> ~/.termux/termux.properties && termux-reload-settings\n2) ثبّت Ollama:\npkg install ollama\n3) امنح AI+Termux صلاحية \"تشغيل أوامر Termux\" من إعدادات الأندرويد ← التطبيقات ← AI+Termux ← الأذونات.\n4) أعد تشغيل Termux مرة واحدة.",
-                "1) In Termux run:\nmkdir -p ~/.termux && echo \"allow-external-apps=true\" >> ~/.termux/termux.properties && termux-reload-settings\n2) Install Ollama:\npkg install ollama\n3) Grant AI+Termux the \"Run commands in Termux environment\" permission in Android Settings → Apps → AI+Termux → Permissions.\n4) Restart Termux once."), 13)
+            SelectionContainer { G(t("1) في Termux نفّذ:\nmkdir -p ~/.termux && echo \"allow-external-apps=true\" >> ~/.termux/termux.properties && termux-reload-settings\n2) ثبّت Ollama:\npkg install ollama\n3) امنح AI+Termux صلاحية \"تشغيل أوامر Termux\" من إعدادات الأندرويد ← التطبيقات ← AI+Termux ← الأذونات.\n4) أعد تشغيل Termux مرة واحدة.",
+                "1) In Termux run:\nmkdir -p ~/.termux && echo \"allow-external-apps=true\" >> ~/.termux/termux.properties && termux-reload-settings\n2) Install Ollama:\npkg install ollama\n3) Grant AI+Termux the \"Run commands in Termux environment\" permission in Android Settings → Apps → AI+Termux → Permissions.\n4) Restart Termux once."), 13) }
         }
     }
     diag?.let { d -> AlertDialog(onDismissRequest = { diag = null }, containerColor = Sf,
@@ -692,13 +779,44 @@ suspend fun addProvider(n: String, u: String, k: String): String {
     val kind = Store.classify(u).let { if (it == "tool") "openai" else it }
     val p = Prov(uid(), n.ifBlank { Store.hostOf(u) }, u.trim(), k.trim(), kind, emptyList())
     val r = withContext(Dispatchers.IO) { runCatching { Api.models(p) } }
-    return r.fold({ Store.provs.add(p.copy(models = it)); Store.save(); "✓ ${it.size}" }, { "✗ " + it.message })
+    return r.fold({ Store.provs.add(p.copy(models = it)); Store.save(); "✓ ${it.size}" + linkAutoPush(p) }, { "✗ " + it.message })
 }
 
 fun assistantPrompt(): String = buildString {
-    append(if (Store.lang == "ar") "أنت المساعد المسؤول عن تطوير وإدارة تطبيق AI+Termux. ساعد المستخدم في تطوير التطبيق وإدارة مزوديه وأدواته ونماذجه وتشغيل Ollama في Termux. أجب بإيجاز ودقة.\n" else "You are the assistant responsible for developing and managing the AI+Termux app. Help with the app, its providers, tools, models and Ollama in Termux. Be concise and accurate.\n")
-    append("Providers:\n"); Store.provs.forEach { append("- ${it.name} ${it.url} [${it.kind}] models=${it.models.take(15)} old=${it.old.size}\n") }
-    append("Tools:\n"); Store.tools.forEach { append("- ${it.name} ${it.url}\n") }
+    Fresh.prepare()
+    val now = System.currentTimeMillis()
+    append("أنت المساعد المدمج في تطبيق AI+Termux، وأنت المسؤول عن شرحه وإدارته وتطويره. أمامك أدناه وصف التطبيق ولقطة حيّة من حالته الآن (تُحدَّث مع كل رسالة). ")
+    append("أجب اعتماداً عليها مباشرةً ولا تسأل المستخدم عن شيء مكتوب هنا. إن لم تجد المعلومة فيها فقل ذلك بصراحة. المفاتيح السرية لا تظهر لك عمداً. أجب بلغة المستخدم وبإيجاز مع أسماء الأزرار الدقيقة.\n\n")
+    append("== وصف التطبيق ==\n")
+    append("تطبيق دردشة أندرويد (Kotlin + Compose) يجمع نماذج الذكاء الاصطناعي من مزودين كثيرين ويربطها بـTermux. ")
+    append("الشاشات: الدردشة (أعلى: قائمة النماذج ⭐ الأساسي، 🤖 المساعد، 🎨 وضع التصميم، سجل المحادثات، ترس). الترس: النموذج الأساسي، مكتبتي، الإضافة، اللغة، الإعدادات.\n")
+    append("- مكتبتي: المزودون (اسم/رابط/مفتاح/أمر تشغيل/تحديث/تعديل/حذف) والأدوات، مع استيراد وتصدير.\n")
+    append("- الإضافة: ربط من مزود (أزرار جاهزة للروابط الصحيحة)، جلب من Termux (يفحص كل ما يعمل ويحفظه)، أدوات CLI: FreeLLMAPI وOmniRoute وKilo (تثبيت/تحديث/تشغيل/ربط)، إضافة أداة، ربط المواقع برموز الحساب.\n")
+    append("- النموذج الأساسي: عائلة (qwen/claude/gpt...) تُجمَّع لها كل المسارات المجانية وتُجرَّب بالترتيب مع انتقال صامت عند الفشل.\n")
+    append("- الإعدادات: وضع 3001 الموحد، النماذج الجديدة فقط (حد أدنى للجيل لكل عائلة)، حالة المزودين (حالة وسبب وحل ورابط الصفحة)، فحص الاتصال بـTermux.\n")
+    append("- الرد يستمر في الخلفية مع إشعار. كل رد يمكن نسخه أو استبعاده من سياق النموذج أو إعادته بنموذج آخر. المرفقات: صور وملفات متعددة.\n")
+    append("- التشغيل: التطبيق يأمر Termux عبر RUN_COMMAND (يتطلب allow-external-apps). المزود المحلي (FreeLLMAPI المنفذ 3001، OmniRoute 20128، Ollama 11434) يُشغَّل بأمره المحفوظ عند الحاجة، وFreeLLMAPI وحده تلقائياً عند الفتح.\n")
+    append("- الشيفرة: Ui.kt (الشاشات والمنطق)، Api.kt (HTTP وأوامر Termux)، Store.kt (البيانات والحفظ)، Health.kt (صلاحية النماذج والمزودين)، Fresh.kt (إخفاء القديم)، Bg.kt (الخدمة والإشعار)، MainActivity.kt (الإقلاع).\n\n")
+    append("== اللقطة الحيّة ==\n")
+    append("مزودون: ${Store.provs.size} | أدوات: ${Store.tools.size} | النموذج الأساسي: ${Store.primary.ifBlank { "غير محدد" }} (${if (Store.primaryOn) "مفعّل" else "غير مفعّل"}) | إخفاء القديم: ${if (Store.hideOld) "نعم" else "لا"} | وضع التصميم: ${if (Store.design) "تشغيل" else "إيقاف"}\n")
+    Store.provs.forEach { p ->
+        val st = Store.provState[p.id]?.split('|', limit = 4)
+        val ok = p.models.count { Store.okAt.containsKey(p.id + "|" + it) }
+        val bad = p.models.count { Health.tier(p.id + "|" + it) == 2 }
+        append("- ${p.name} | ${p.url.substringAfter("://").substringBefore('/')} | ${p.kind} | نماذج ${p.models.size} (تعمل $ok، معطّلة $bad) | مفتاح: ${if (p.key.isBlank()) "لا" else "نعم"}")
+        if (Store.essential(p)) append(" | أساسي")
+        if (p.start.isNotBlank()) append(" | أمر تشغيل محفوظ")
+        if (st != null) append(" | الحالة: ${Health.label(st[0])}")
+        append("\n")
+    }
+    val working = Store.okAt.keys.sortedByDescending { Store.okAt[it] ?: 0L }.take(12).map { k -> (Store.provs.firstOrNull { it.id == k.substringBefore('|') }?.name ?: "?") + "/" + k.substringAfter('|') }
+    if (working.isNotEmpty()) append("نماذج نجحت مؤخراً: ${working.joinToString("، ")}\n")
+    val failing = Store.bad.entries.filter { (it.value.substringBefore('|').toLongOrNull() ?: 0L) > now }.take(10)
+    if (failing.isNotEmpty()) append("نماذج معطّلة الآن: " + failing.joinToString("؛ ") { e -> (Store.provs.firstOrNull { it.id == e.key.substringBefore('|') }?.name ?: "?") + "/" + e.key.substringAfter('|') + " (" + Health.reasonShort(e.key).take(60) + ")" } + "\n")
+    if (Store.tools.isNotEmpty()) append("أدوات: ${Store.tools.joinToString("، ") { it.name }}\n")
+    val errs = Store.chats.flatMap { it.msgs }.filter { it.role == "assistant" && it.text.startsWith("⚠") }.takeLast(4)
+    if (errs.isNotEmpty()) append("آخر الأخطاء: " + errs.joinToString(" || ") { it.text.take(160).replace("\n", " ") } + "\n")
+    append("حدود الجيل لكل عائلة: " + Store.famMin.entries.joinToString("، ") { it.key + "=" + it.value.ifBlank { "تلقائي" } } + "\n")
 }
 
 @Composable fun WebScreen(url: String, back: () -> Unit) {
@@ -720,15 +838,12 @@ val NODE = "export DEBIAN_FRONTEND=noninteractive; apt-get update && apt-get ins
 data class Cli(val name: String, val install: String, val update: String, val version: String, val launch: String, val chat: Boolean, val native: Boolean = false, val gateway: String = "", val start: String = "", val dash: String = "")
 
 val CLIS = listOf(
-    Cli("OpenCode", "$NODE && npm install -g opencode-ai", "npm install -g opencode-ai@latest", "opencode --version", "opencode", true),
-    Cli("Claude Code", "export DEBIAN_FRONTEND=noninteractive; apt-get update && apt-get install -y curl git ca-certificates && curl -fsSL https://claude.ai/install.sh | bash", "/root/.local/bin/claude update", "/root/.local/bin/claude --version", "/root/.local/bin/claude", true),
-    Cli("Freebuff", "$NODE && npm install -g freebuff", "npm install -g freebuff@latest", "freebuff --version", "freebuff", false),
-    Cli("free-pi", NODE, "npm view free-pi-cli version", "npm view free-pi-cli version", "npx free-pi-cli@latest", false),
     Cli("OmniRoute", "pkg install -y nodejs python build-essential git && npm install -g omniroute", "npm install -g omniroute@latest", "npm ls -g omniroute --depth=0", "omniroute", false,
         native = true, gateway = "http://127.0.0.1:20128/v1", start = Termux.START_OMNI, dash = "http://127.0.0.1:20128"),
     Cli("FreeLLMAPI", "pkg install -y nodejs-lts git && ( [ -d ~/freellmapi ] || git clone https://github.com/tashfeenahmed/freellmapi.git ~/freellmapi ) && cd ~/freellmapi && git fetch --tags -q && git checkout -f v0.16.21 && npm install --no-audit --no-fund",
         "cd ~/freellmapi && git fetch --tags -q && git checkout -f \$(git tag --sort=-v:refname | head -n 1) && npm install --no-audit --no-fund", "cd ~/freellmapi && git describe --tags", "cd ~/freellmapi && npm run dev", false,
         native = true, gateway = "http://127.0.0.1:3001/v1", start = Termux.START_FREE, dash = "http://127.0.0.1:5173"),
+    Cli("Kilo", "export DEBIAN_FRONTEND=noninteractive; apt-get update && apt-get install -y nodejs npm && npm install -g @kilocode/cli", "npm install -g @kilocode/cli@latest", "kilo --version", "kilo", true),
 )
 
 suspend fun opencodeModels(act: MainActivity): List<String>? {
@@ -764,16 +879,26 @@ suspend fun cliInstalled(act: MainActivity, c: Cli): Boolean {
 suspend fun linkAll(act: MainActivity): String {
     val out = mutableListOf<String>()
     out.addAll(scanLocal(act))
+    for (ep in Store.provs.toList().filter { Store.essential(it) }) {
+        val se = startAndWait(act, ep)
+        if (se != null) { Health.markStopped(ep, se); out.add("✗ ${ep.name}: " + se.lineSequence().first()) }
+    }
     for (c in CLIS) {
         if (!(c.chat || c.gateway.isNotEmpty())) continue
-        val key = if (c.gateway.isNotEmpty()) c.gateway else if (c.name == "OpenCode") "termux:opencode" else "termux:claude"
+        val key = when { c.gateway.isNotEmpty() -> c.gateway; c.name == "Kilo" -> "termux:kilo-dahl"; c.name == "OpenCode" -> "termux:opencode"; else -> "termux:claude" }
         if (Store.provs.any { it.url == key }) continue
+        if (c.gateway.isNotEmpty() && !withContext(Dispatchers.IO) { Api.aliveUrl(c.gateway.trimEnd('/') + "/models") }) continue
         out.add(if (cliInstalled(act, c)) linkCli(act, c) else "– ${c.name}: " + t("غير مثبّت", "not installed"))
     }
     for (p in Store.provs.toList().sortedBy { if (it.kind == "claudecode") 1 else 0 }) {
         val ms: List<String>? = if (p.kind == "opencode") opencodeModels(act)
-        else withContext(Dispatchers.IO) { runCatching { Api.ensure(act, p); Api.models(p) }.getOrNull() }
+        else {
+            val rr = withContext(Dispatchers.IO) { runCatching { Api.models(p) } }
+            if (rr.isFailure) Health.fetchFailed(p, rr.exceptionOrNull()?.message ?: "")
+            rr.getOrNull()
+        }
         if (ms != null) {
+            Health.fetchOk(p)
             val i = Store.provs.indexOfFirst { it.id == p.id }
             if (i >= 0) Store.provs[i] = Store.merge(Store.provs[i], ms)
             out.add("✓ ${p.name}: ${ms.size}")
@@ -801,7 +926,30 @@ suspend fun diagnose(act: MainActivity): String {
         sb.append(if (ok) "✓ " else "✗ ").append(name).append(" ").append(url.substringAfter("//").substringBefore("/"))
             .append(if (ok) "" else "  (" + t("لا يعمل الآن", "not running") + ")").append("\n")
     }
+    val checks = listOf(Triple("FreeLLMAPI", "http://127.0.0.1:3001/v1/models", "~/freellmapi.log"), Triple("OmniRoute", "http://127.0.0.1:20128/v1/models", "~/omniroute.log"))
+    for ((nm, url, log) in checks) {
+        if (withContext(Dispatchers.IO) { Api.aliveUrl(url) }) continue
+        val lib = Store.provs.firstOrNull { (if (nm == "OmniRoute") ":20128" else ":3001") in it.url && !it.url.startsWith("termux:") }
+        val bin = (if (nm == "OmniRoute") Termux.execWait(act, "command -v omniroute >/dev/null 2>&1 && echo yes || echo no", 20000)
+            else Termux.execWait(act, "[ -d ~/freellmapi/node_modules ] && echo yes || echo no", 20000))?.second?.trim()
+        val d = Termux.execWait(act, "tail -n 5 $log 2>/dev/null", 20000)?.second.orEmpty()
+        sb.append("\n— $nm: " + t("مثبّت: ", "installed: ") + (bin ?: "?") + " | " + t("في المكتبة: ", "in library: ") +
+            (if (lib != null) (if (Store.essential(lib)) "⚡" else t("نعم", "yes")) else t("لا", "no")) + "\n")
+        sb.append(if (d.isBlank()) t("لا سجل بعد: لم يبدأ التشغيل.", "No log yet: it has not started.") else d.takeLast(300)).append("\n")
+    }
     return sb.toString().trim()
+}
+
+/** Starts every essential provider (Ollama / FreeLLMAPI / OmniRoute) now and reports why one fails. */
+suspend fun startEssentials(act: MainActivity): String {
+    val ess = Store.provs.toList().filter { Store.essential(it) }
+    if (ess.isEmpty()) return t("لا يوجد مزود أساسي في المكتبة. أضف FreeLLMAPI أو OmniRoute أو Ollama بروابط 127.0.0.1.", "No essential provider in the library. Add FreeLLMAPI, OmniRoute or Ollama with 127.0.0.1 URLs.")
+    val out = mutableListOf<String>()
+    for (p in ess) {
+        val se = startAndWait(act, p)
+        if (se != null) { Health.markStopped(p, se); out.add("✗ ${p.name}: " + se.take(400)) } else out.add("✓ ${p.name}")
+    }
+    return out.joinToString("\n")
 }
 
 val BASE_PKGS = setOf("apt", "bash", "bzip2", "ca-certificates", "command-not-found", "coreutils", "dash", "debianutils", "dialog", "diffutils", "dos2unix", "dpkg",
@@ -812,13 +960,14 @@ val BASE_PKGS = setOf("apt", "bash", "bzip2", "ca-certificates", "command-not-fo
 fun upsertProv(p: Prov, ms: List<String>?) {
     val i = Store.provs.indexOfFirst { it.url == p.url }
     if (i >= 0) {
-        Store.provs[i] = Store.provs[i].copy(key = p.key)
+        Store.provs[i] = Store.provs[i].copy(key = p.key.ifBlank { Store.provs[i].key }, start = p.start.ifBlank { Store.provs[i].start })
         if (ms != null) Store.provs[i] = Store.merge(Store.provs[i], ms)
     } else Store.provs.add(if (ms != null) Store.merge(p, ms) else p)
 }
 
 suspend fun linkCli(act: MainActivity, c: Cli): String {
     if (c.gateway.isNotEmpty()) return addGateway(act, c)
+    if (c.name == "Kilo") return linkKilo(act)
     if (c.name == "OpenCode") {
         val ms = opencodeModels(act) ?: return "✗ OpenCode: " + t("ثبّته أولاً أو لا توجد نماذج", "install it first or no models")
         upsertProv(Prov(uid(), "OpenCode", "termux:opencode", "", "opencode", emptyList()), ms)
@@ -886,7 +1035,9 @@ suspend fun captureStart(act: MainActivity, port: Int): String? {
 /** Saves every running local AI server (with its models and start command) into the app. */
 suspend fun scanLocal(act: MainActivity): List<String> {
     val out = mutableListOf<String>()
-    for (port in SCAN_PORTS) {
+    val lp = Termux.execWait(act, "lsof -nP -iTCP -sTCP:LISTEN 2>/dev/null | awk 'NR>1{print \$9}' | sed 's/.*://' | sort -un", 30000)
+    val extra = lp?.second?.lines()?.mapNotNull { it.trim().toIntOrNull() }?.filter { it > 1024 && it != 8022 } ?: emptyList()
+    for (port in (SCAN_PORTS + extra).distinct().take(40)) {
         val base = "http://127.0.0.1:$port"
         if (!withContext(Dispatchers.IO) { Api.aliveUrl(base) }) continue
         var url = base
@@ -956,9 +1107,10 @@ fun isFreeRoute(p: Prov, m: String): Boolean {
     val u = p.url.lowercase()
     if (p.kind == "claudecode") return true
     if (p.kind == "opencode") return m.contains("free", true)
+    if (p.kind == "kilo") return true
     if ("127.0.0.1" in u || "localhost" in u || u.startsWith("termux:")) return true
     if (m.endsWith(":free", true)) return true
-    return listOf("groq.com", "generativelanguage.googleapis.com", "integrate.api.nvidia.com", "models.github.ai").any { it in u }
+    return listOf("groq.com", "generativelanguage.googleapis.com", "integrate.api.nvidia.com", "models.github.ai", "inference.dahl.global").any { it in u }
 }
 
 fun enabledRoute(r: Route) = if (r.free) r.key !in Store.routeOff else r.key in Store.routeForce
@@ -966,17 +1118,19 @@ fun enabledRoute(r: Route) = if (r.free) r.key !in Store.routeOff else r.key in 
 fun routesFor(family: String): List<Route> {
     val fam = family.trim().lowercase()
     if (fam.isEmpty()) return emptyList()
+    Fresh.prepare()
     val out = mutableListOf<Route>()
     for (p in Store.provs) {
         if (p.kind == "dify") continue
         for (m in p.models) {
-            if (!m.lowercase().contains(fam) || Api.NON_CHAT.containsMatchIn(m)) continue
+            if (!m.lowercase().contains(fam) || Api.NON_CHAT.containsMatchIn(m) || Fresh.stale(m)) continue
             out.add(Route(p, m, isFreeRoute(p, m), versionOf(m, fam)))
         }
     }
     return out.sortedWith(
         compareByDescending<Route> { Store.routePri[it.key] ?: 0 }
-            .thenBy { if (it.p.kind == "claudecode" || it.p.kind == "opencode") 1 else 0 }
+            .thenBy { if (it.p.kind == "claudecode" || it.p.kind == "opencode" || it.p.kind == "kilo") 1 else 0 }
+            .thenBy { if (Health.tier(it.key) == 2) 1 else 0 }
             .then(Comparator<Route> { a, b -> cmpVer(b.ver, a.ver) })
     )
 }
@@ -993,14 +1147,28 @@ fun cooldownFor(msg: String): Long {
 
 /** One attempt through one route (HTTP provider, Claude Code or OpenCode through Termux). */
 suspend fun callRoute(act: MainActivity, p: Prov, m: String, h: List<Msg>, imgs: List<String>): Result<String> {
+    if (p.kind == "kilo") return kiloCall(act, p, m, h)
     if (p.kind == "claudecode" || p.kind == "opencode") {
         val omni = p.url.endsWith("omni")
         val dep = if (omni) Store.provs.firstOrNull { ":20128" in it.url } else Store.provs.firstOrNull { it.kind == "termux" }
-        withContext(Dispatchers.IO) { dep?.let { Api.ensure(act, it) } }
+        val se = dep?.let { startAndWait(act, it) }
+        if (se != null) return Result.failure(Exception(se))
         val x = Termux.execWait(act, if (p.kind == "opencode") Termux.opencodeCmd(m, h) else Termux.claudeCmd(m, h, if (omni) dep?.key else null), 900000)
         return if (x == null) Result.failure(Exception(t("لا رد من Termux (تحقق من الصلاحية أو المهلة)", "No reply from Termux (check permission or timeout)")))
         else if (x.first == 0 && x.second.isNotBlank()) Result.success(x.second)
         else Result.failure(Exception(x.second.takeLast(400).ifBlank { "exit " + x.first }))
+    }
+    val startErr = startAndWait(act, p)
+    if (startErr != null) return Result.failure(Exception(startErr))
+    if (":3001" in p.url && !p.url.startsWith("termux:")) {
+        for (dep in Store.provs) {
+            if (dep.id == p.id || dep.url.startsWith("termux:") || ":3001" in dep.url) continue
+            if (!("127.0.0.1" in dep.url || "localhost" in dep.url)) continue
+            if (dep.models.any { x -> x == m || m.endsWith("/" + x) || m.endsWith(":" + x) || x.endsWith(m) }) {
+                val de = startAndWait(act, dep)
+                if (de != null) return Result.failure(Exception(de))
+            }
+        }
     }
     return withContext(Dispatchers.IO) {
         runCatching {
@@ -1024,10 +1192,11 @@ suspend fun primaryCall(act: MainActivity, h: List<Msg>, imgs: List<String>): Re
             else t("لا توجد نماذج تطابق «" + Store.primary + "» في مكتبتك. اختر عائلة أخرى (مثل qwen أو llama) أو أضف مزوداً.", "No models match \"" + Store.primary + "\" in your library. Pick another family (e.g. qwen, llama) or add a provider.")))
     }
     val now = System.currentTimeMillis()
-    val ready = routes.filter { (Store.cool[it.key] ?: 0L) <= now }
+    val ready = routes.filter { Health.tier(it.key) != 2 }
     var lastErr = ""
     for (r in (if (ready.isEmpty()) routes else ready)) {
         val res = callRoute(act, r.p, r.m, h, imgs)
+        Health.record(r.p, r.m, res)
         if (res.isSuccess) {
             Store.routeOk[r.key] = (Store.routeOk[r.key] ?: 0) + 1
             Store.lastRoute = r.p.name + " · " + r.m
@@ -1104,5 +1273,193 @@ suspend fun primaryCall(act: MainActivity, h: List<Msg>, imgs: List<String>): Re
             }
             GBtn(t("مسح فترات الراحة والعدادات", "Reset cooldowns & counters"), Modifier.padding(top = 8.dp)) { Store.cool.clear(); Store.routeOk.clear(); Store.routeFail.clear(); Store.save() }
         }
+    }
+}
+
+object CurrentChat {
+    operator fun getValue(t: Any?, p: KProperty<*>): Chat = Store.current
+    operator fun setValue(t: Any?, p: KProperty<*>, v: Chat) { Store.current = v }
+}
+
+object BusyDelegate {
+    operator fun getValue(t: Any?, p: KProperty<*>): Boolean = Store.busy
+    operator fun setValue(t: Any?, p: KProperty<*>, v: Boolean) { Store.busy = v }
+}
+
+suspend fun updateAllTools(act: MainActivity): String {
+    val out = mutableListOf<String>()
+    for (c in CLIS) {
+        if (!cliInstalled(act, c)) { out.add("– ${c.name}: " + t("غير مثبّت", "not installed")); continue }
+        val r = Termux.execWait(act, if (c.native) c.update else Termux.ub(c.update), 1200000)
+        out.add((if (r != null && r.first == 0) "✓ " else "✗ ") + c.name)
+    }
+    return out.joinToString("\n")
+}
+
+@Composable fun ProviderStatusRow(act: MainActivity, p: Prov) {
+    val scope = rememberCoroutineScope()
+    val st = Store.provState[p.id]?.split('|', limit = 4)
+    val badKeys = p.models.map { p.id + "|" + it }.filter { Health.tier(it) == 2 }
+    val okN = p.models.count { Store.okAt.containsKey(p.id + "|" + it) }
+    val badParts = badKeys.firstOrNull()?.let { Store.bad[it]?.split('|', limit = 4) }
+    val kind = st?.getOrNull(0) ?: badParts?.getOrNull(1)
+    val link = st?.getOrNull(2)?.takeIf { it.isNotBlank() } ?: badParts?.getOrNull(3)?.takeIf { it.isNotBlank() } ?: Health.linkFor(p, "")
+    val icon = if (st != null || badKeys.isNotEmpty()) "⚠" else if (okN > 0) "✓" else "◌"
+    Column(Modifier.fillMaxWidth().padding(vertical = 4.dp).border(1.dp, Gold.copy(alpha = .4f), RoundedCornerShape(10.dp)).padding(8.dp)) {
+        G("$icon ${p.name} · ${p.models.size} " + t("نموذج", "models"), 14, true)
+        if (kind != null) {
+            G(Health.label(kind) + (if (st == null && badKeys.isNotEmpty()) " (${badKeys.size})" else ""), 13, color = Gold)
+            G(Health.advice(kind), 12)
+        } else if (okN > 0) G(t("يعمل ($okN نموذج مُجرَّب)", "Working ($okN tested)"), 12, color = Gold)
+        else G(t("لم يُجرَّب بعد", "Not tested yet"), 12)
+        if ("dahl.global" in p.url) {
+            val last = p.models.maxOfOrNull { Store.okAt[p.id + "|" + it] ?: 0L } ?: 0L
+            val days = if (last > 0L) (System.currentTimeMillis() - last) / 86400000L else -1L
+            G(if (days < 0) t("⏳ رصيد Dahl المجاني (100M) يُحرق بعد 7 أيام بلا طلبات: أرسل طلباً هذا الأسبوع.", "⏳ Dahl's free 100M tokens burn after 7 days without a request: send one this week.")
+              else if (days >= 5) t("⏳ مرّت $days أيام على آخر طلب ناجح. أرسل طلباً قبل اليوم السابع.", "⏳ $days days since the last successful request. Send one before day 7.")
+              else t("✓ آخر طلب ناجح منذ $days يوم.", "✓ Last successful request $days day(s) ago."), 12, color = Gold)
+        }
+        Row {
+            if (link.isNotBlank()) TextButton({ if (":3001" in p.url) Store.appScope.launch { openFreeDashboard(act) } else runCatching { act.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(link))) } }) { Text(t("فتح صفحة المزود", "Open provider page"), color = Gold) }
+            TextButton({
+                scope.launch {
+                    val se = startAndWait(act, p)
+                    val rr = if (se != null) Result.failure<List<String>>(Exception(se)) else withContext(Dispatchers.IO) { runCatching { Api.models(p) } }
+                    val ms = rr.getOrNull()
+                    if (ms == null) Health.fetchFailed(p, rr.exceptionOrNull()?.message ?: "")
+                    else {
+                        Health.fetchOk(p)
+                        val i = Store.provs.indexOfFirst { it.id == p.id }
+                        if (i >= 0) Store.provs[i] = Store.merge(Store.provs[i], ms)
+                    }
+                    Store.save()
+                    Toast.makeText(act, if (ms != null) "✓ ${ms.size}" else "✗", Toast.LENGTH_SHORT).show()
+                }
+            }) { Text(t("إعادة فحص", "Re-check"), color = Gold) }
+        }
+        if ("127.0.0.1" in p.url || "localhost" in p.url) Row(verticalAlignment = Alignment.CenterVertically) {
+            G(t("⚡ أساسي: يُشغَّل تلقائياً عند فتح التطبيق", "⚡ Essential: auto-start on app launch"), 12, modifier = Modifier.weight(1f))
+            Switch(Store.essential(p), { on ->
+                if (on) { Store.autoOff.remove(p.id); if (p.id !in Store.autoIds) Store.autoIds.add(p.id) }
+                else { Store.autoIds.remove(p.id); if (p.id !in Store.autoOff) Store.autoOff.add(p.id) }
+                Store.save()
+            }, colors = SwitchDefaults.colors(checkedTrackColor = Gold, checkedThumbColor = Color.Black))
+        }
+    }
+}
+
+/** Runs a command fully detached from the Termux task (new session + wake lock) so Android does not stop it when the task ends. */
+fun detached(cmd: String): String {
+    val q = cmd.replace("'", "'\\''")
+    return "termux-wake-lock 2>/dev/null; setsid -f sh -c '$q' </dev/null >/dev/null 2>&1 || (nohup sh -c '$q' </dev/null >/dev/null 2>&1 &)"
+}
+
+/** Starts a local server through Termux (only if it is not answering) and waits for it. Returns null when ready, else an explanation with the log tail. */
+suspend fun startAndWait(act: MainActivity, p: Prov): String? {
+    val cmd = Api.startCmdOf(p)
+    if (cmd.isBlank()) return null
+    val probe = Api.probeOf(p)
+    if (withContext(Dispatchers.IO) { Api.aliveUrl(probe) }) return null
+    val r = Termux.execWait(act, detached(cmd), 30000)
+        ?: return t("لا رد من Termux: تحقق من allow-external-apps وصلاحية تشغيل الأوامر.", "No reply from Termux: check allow-external-apps and the run-commands permission.")
+    repeat(if (":3001" in p.url) 150 else 90) {
+        delay(1000)
+        if (withContext(Dispatchers.IO) { Api.aliveUrl(probe) }) return null
+    }
+    val logf = when {
+        ":3001" in p.url -> "~/freellmapi.log"
+        ":20128" in p.url -> "~/omniroute.log"
+        else -> "~/aitermux-" + p.url.substringAfterLast(':').takeWhile { it.isDigit() } + ".log"
+    }
+    val log = Termux.execWait(act, "tail -n 12 $logf 2>/dev/null", 20000)?.second.orEmpty()
+    return t("تعذّر تشغيل الخادم المحلي (", "Could not start the local server (") + p.name + "). " + (if (r.second.isNotBlank()) r.second.takeLast(200) + " " else "") + log.takeLast(600)
+}
+
+@Composable fun AddToolDialog(act: MainActivity, onClose: () -> Unit) {
+    val scope = rememberCoroutineScope()
+    Ask(t("إضافة أداة (خادم محلي أو رابط)", "Add tool (local server or URL)"),
+        listOf(t("الاسم", "Name") to "",
+            t("الرابط (مثل http://127.0.0.1:3001/v1)", "URL (e.g. http://127.0.0.1:3001/v1)") to "",
+            t("أمر التشغيل في Termux (اختياري)", "Start command in Termux (optional)") to "",
+            t("المفتاح (اختياري)", "Key (optional)") to ""),
+        { v ->
+            onClose()
+            scope.launch {
+                val name = v[0].trim(); val url = v[1].trim().trimEnd('/'); val start = v[2].trim(); val key = v[3].trim()
+                if (name.isBlank()) { Toast.makeText(act, t("اكتب اسم الأداة", "Enter a tool name"), Toast.LENGTH_SHORT).show(); return@launch }
+                if (url.startsWith("http")) {
+                    val local = "127.0.0.1" in url || "localhost" in url
+                    val kind = if (":11434" in url) "termux" else Store.classify(url).let { if (it == "tool") "openai" else it }
+                    val p = Prov(uid(), name, url, key, kind, emptyList(), emptyList(), false, start)
+                    val se = if (local && start.isNotBlank()) startAndWait(act, p) else null
+                    val rr = if (se != null) Result.failure<List<String>>(Exception(se)) else withContext(Dispatchers.IO) { runCatching { Api.models(p) } }
+                    val ms = rr.getOrNull()
+                    upsertProv(p, ms)
+                    Store.save()
+                    Toast.makeText(act, if (ms != null) "✓ ${ms.size} " + t("نموذج", "models") else "✓ " + t("أُضيفت دون نماذج: ", "Added without models: ") + (rr.exceptionOrNull()?.message ?: "").take(160), Toast.LENGTH_LONG).show()
+                } else {
+                    Store.tools.add(Tool(uid(), name, "cmd:$name", key)); Store.save()
+                    Toast.makeText(act, "✓", Toast.LENGTH_SHORT).show()
+                }
+            }
+        }, onClose)
+}
+
+var kiloLoc: String? = null
+
+/** Where Kilo is installed: "native" (Termux) or "ubuntu" (proot), or null. */
+suspend fun kiloWhere(act: MainActivity): String? {
+    kiloLoc?.let { return it }
+    val n = Termux.execWait(act, "command -v kilo >/dev/null 2>&1 && echo native", 30000)
+    if (n != null && n.second.contains("native")) { kiloLoc = "native"; return kiloLoc }
+    val u = Termux.execWait(act, Termux.ub("export PATH=/usr/local/bin:/root/.local/bin:\$PATH; command -v kilo >/dev/null 2>&1 && echo ubuntu"), 60000)
+    if (u != null && u.second.contains("ubuntu")) { kiloLoc = "ubuntu"; return kiloLoc }
+    return null
+}
+
+/** Runs Kilo non-interactively for the "Kilo - FreeLLMAPI" / "Kilo - Dahl" profiles; the provider is passed inline, so Kilo's own config is untouched. */
+suspend fun kiloCall(act: MainActivity, p: Prov, m: String, h: List<Msg>): Result<String> {
+    val dahl = p.url.endsWith("dahl")
+    val src = Store.provs.firstOrNull { if (dahl) "dahl.global" in it.url else (":3001" in it.url && !it.url.startsWith("termux:")) }
+        ?: return Result.failure(Exception(t("أضف المزود أولاً: ", "Add the provider first: ") + (if (dahl) "Dahl" else "FreeLLMAPI")))
+    if (!dahl) { val se = startAndWait(act, src); if (se != null) return Result.failure(Exception(se)) }
+    val where = kiloWhere(act) ?: return Result.failure(Exception(t("Kilo غير مثبّت. ثبّته من أدوات CLI.", "Kilo is not installed. Install it from CLI tools.")))
+    val pid = if (dahl) "dahl" else "freellmapi"
+    val mid = m.filter { it.isLetterOrDigit() || it in ".:_-/" }
+    val cfg = JSONObject().put("\$schema", "https://app.kilo.ai/config.json").put("provider", JSONObject().put(pid, JSONObject()
+        .put("npm", "@ai-sdk/openai-compatible").put("name", p.name)
+        .put("options", JSONObject().put("baseURL", src.url.trim().trimEnd('/').replace("localhost", "127.0.0.1")).put("apiKey", src.key))
+        .put("models", JSONObject().put(mid, JSONObject().put("name", mid).put("limit", JSONObject().put("context", 128000).put("output", 8192))))))
+    val cfgB64 = android.util.Base64.encodeToString(cfg.toString().toByteArray(), android.util.Base64.NO_WRAP)
+    val inner = Termux.kiloInner(mid, cfgB64, h, pid)
+    val cmd = if (where == "native") "export PATH=\$PREFIX/bin:\$PATH; mkdir -p ~/project; cd ~/project; $inner"
+        else Termux.ub("export PATH=/usr/local/bin:/root/.local/bin:\$PATH; mkdir -p ~/project; cd ~/project; $inner")
+    val x = Termux.execWait(act, cmd, 900000)
+    return if (x == null) Result.failure(Exception(t("لا رد من Termux", "No reply from Termux")))
+    else if (x.first == 0 && x.second.isNotBlank()) Result.success(x.second)
+    else Result.failure(Exception(x.second.takeLast(400).ifBlank { "exit " + x.first }))
+}
+
+/** Creates the two Kilo profiles: one for FreeLLMAPI models, one for the Dahl 100M-token balance. */
+suspend fun linkKilo(act: MainActivity): String {
+    if (kiloWhere(act) == null) return "✗ Kilo: " + t("غير مثبّت. اضغط «تثبيت» أولاً.", "not installed. Press Install first.")
+    val out = mutableListOf<String>()
+    for ((name, url) in listOf("Kilo - FreeLLMAPI" to "termux:kilo-freellmapi", "Kilo - Dahl" to "termux:kilo-dahl")) {
+        val p = Prov(uid(), name, url, "", "kilo", emptyList())
+        val ms = Api.models(p)
+        if (ms.isEmpty()) out.add("– $name: " + t("أضف مزود ", "add provider ") + (if (url.endsWith("dahl")) "Dahl" else "FreeLLMAPI") + t(" أولاً", " first"))
+        else { upsertProv(p, ms); out.add("✓ $name: ${ms.size}") }
+    }
+    Store.save()
+    return out.joinToString("\n")
+}
+
+/** Makes sure FreeLLMAPI (http://127.0.0.1:3001/v1) is in the library whenever it is installed in Termux, so it is always the essential auto-started tool. */
+suspend fun ensureFreeLlmApi(act: MainActivity) {
+    if (Store.provs.any { ":3001" in it.url && !it.url.startsWith("termux:") }) return
+    val r = Termux.execWait(act, "[ -d ~/freellmapi/node_modules ] && echo yes", 30000)
+    if (r != null && r.second.contains("yes")) {
+        Store.provs.add(Prov(uid(), "FreeLLMAPI", "http://127.0.0.1:3001/v1", "", "openai", emptyList(), emptyList(), false, Termux.START_FREE))
+        Store.save()
     }
 }
