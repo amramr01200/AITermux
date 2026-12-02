@@ -19,16 +19,45 @@ object Api {
     val http: OkHttpClient = OkHttpClient.Builder()
         .connectTimeout(15, TimeUnit.SECONDS).readTimeout(300, TimeUnit.SECONDS).build()
 
+    /** Remote providers get a shorter read timeout so a stuck free model fails fast (and the router can move on). */
+    val fastHttp: OkHttpClient = http.newBuilder().readTimeout(120, TimeUnit.SECONDS).build()
+    /** Loopback calls never use a system/VPN proxy. */
+    val localHttp: OkHttpClient = http.newBuilder().proxy(java.net.Proxy.NO_PROXY).build()
+    private fun isLocalUrl(u: String) = "127.0.0.1" in u || "localhost" in u
+    private fun norm(u: String) = u.replace("://localhost", "://127.0.0.1")
+    private fun cli(u: String) = if (isLocalUrl(u)) localHttp else http
+
+    /** Same as [call] with arbitrary headers (Supabase needs apikey + Authorization). */
+    fun callH(method: String, url: String, headers: Map<String, String>, body: String? = null): Pair<Int, String> {
+        val rb = Request.Builder().url(norm(url))
+        headers.forEach { (k, v) -> rb.header(k, v) }
+        rb.method(method, body?.toRequestBody("application/json".toMediaType()))
+        return (if (isLocalUrl(url)) localHttp else fastHttp).newCall(rb.build()).execute().use { it.code to (it.body?.string() ?: "") }
+    }
+
+    /** Generic JSON call that never throws on HTTP errors: returns (status, body). */
+    fun call(method: String, url: String, token: String = "", body: String? = null): Pair<Int, String> {
+        val rb = Request.Builder().url(norm(url))
+        if (token.isNotBlank()) rb.header("Authorization", "Bearer $token")
+        rb.method(method, body?.toRequestBody("application/json".toMediaType()))
+        return (if (isLocalUrl(url)) localHttp else fastHttp).newCall(rb.build()).execute().use { it.code to (it.body?.string() ?: "") }
+    }
+
     private fun builder(url: String, key: String) =
         Request.Builder().url(url).apply { if (key.isNotBlank()) header("Authorization", "Bearer $key") }
 
-    fun get(url: String, key: String = ""): String =
-        http.newCall(builder(url, key).build()).execute().use {
+    /** A flaky VPN often breaks one TLS handshake: retry once. */
+    fun get(url: String, key: String = ""): String = try { getOnce(url, key) } catch (e: javax.net.ssl.SSLException) { Thread.sleep(1500); getOnce(url, key) }
+
+    private fun getOnce(url: String, key: String = ""): String =
+        cli(url).newCall(builder(norm(url), key).build()).execute().use {
             if (!it.isSuccessful) error("HTTP ${it.code}"); it.body!!.string()
         }
 
-    fun post(url: String, key: String, body: String): String =
-        http.newCall(builder(url, key).post(body.toRequestBody("application/json".toMediaType())).build()).execute().use {
+    fun post(url: String, key: String, body: String): String = try { postOnce(url, key, body) } catch (e: javax.net.ssl.SSLException) { Thread.sleep(1500); postOnce(url, key, body) }
+
+    private fun postOnce(url: String, key: String, body: String): String =
+        (if (isLocalUrl(url)) localHttp else fastHttp).newCall(builder(norm(url), key).post(body.toRequestBody("application/json".toMediaType())).build()).execute().use {
             val s = it.body!!.string(); if (!it.isSuccessful) error("HTTP ${it.code}: ${errMsg(s)}"); s
         }
 
@@ -55,6 +84,9 @@ object Api {
             else Store.provs.filter { it.kind == "termux" || it.kind == "ollama" }.flatMap { it.models }.distinct()
         }
         if (p.kind == "opencode") return p.models
+        if (p.kind == "kilo") return Store.provs.firstOrNull { src ->
+            if (p.url.endsWith("dahl")) "dahl.global" in src.url else (":3001" in src.url && !src.url.startsWith("termux:"))
+        }?.models ?: p.models
         if ("models.github.ai" in p.url) {
             val a = JSONArray(get("https://models.github.ai/catalog/models", p.key))
             return (0 until a.length()).map { a.getJSONObject(it).getString("id") }
@@ -75,7 +107,7 @@ object Api {
         val msgs = h.filter { it.role != "system" }.takeLast(7)
         val query = if (msgs.size <= 1) (msgs.lastOrNull()?.text ?: "")
         else "Conversation so far:\n" + msgs.dropLast(1).joinToString("\n") { (if (it.role == "user") "User: " else "Assistant: ") + clean(it) } + "\n\nAnswer this message:\n" + msgs.last().text
-        val body = JSONObject().put("inputs", JSONObject()).put("query", query).put("response_mode", "blocking").put("user", "aitermux")
+        val body = JSONObject().put("inputs", JSONObject()).put("query", (h.firstOrNull { it.role == "system" }?.text?.let { "System context:\n" + it.take(6000) + "\n\n" } ?: "") + query).put("response_mode", "blocking").put("user", "aitermux")
         return str(JSONObject(post("$b/chat-messages", p.key, body.toString())), "answer").ifBlank { "(empty reply)" }
     }
 
@@ -111,12 +143,13 @@ object Api {
     }
 
     /** Starts Ollama through Termux on demand, so Termux need not be opened first. */
-    fun aliveUrl(u: String) = runCatching { http.newCall(Request.Builder().url(u).build()).execute().use { true } }.getOrDefault(false)
+    fun aliveUrl(u: String) = runCatching { cli(u).newCall(Request.Builder().url(norm(u)).build()).execute().use { true } }.getOrDefault(false)
 
-    /** Starts the tool in the background through Termux (using the saved start command) if it is not answering. */
-    fun ensure(c: Context, p: Prov) {
-        if ("127.0.0.1" !in p.url && "localhost" !in p.url) return
-        val cmd = p.start.ifBlank {
+    /** The shell command that starts this local server (saved one, or a known default). Empty if unknown / remote. */
+    fun startCmdOf(p: Prov): String {
+        if ("127.0.0.1" !in p.url && "localhost" !in p.url) return ""
+        if (":3001" in p.url && (p.start.isBlank() || "npm run dev" in p.start)) return Termux.START_FREE
+        return p.start.ifBlank {
             when {
                 ":20128" in p.url -> Termux.START_OMNI
                 ":3001" in p.url -> Termux.START_FREE
@@ -124,9 +157,18 @@ object Api {
                 else -> ""
             }
         }
-        if (cmd.isBlank()) return
+    }
+
+    /** A cheap URL that answers (any HTTP status) once the server is up. */
+    fun probeOf(p: Prov): String {
         val base = p.url.trim().trimEnd('/')
-        val probe = if (p.kind == "termux" || p.kind == "ollama") base.removeSuffix("/v1") + "/api/tags" else "$base/models"
+        return if (p.kind == "termux" || p.kind == "ollama") base.removeSuffix("/v1") + "/api/tags" else "$base/models"
+    }
+
+    fun ensure(c: Context, p: Prov) {
+        val cmd = startCmdOf(p)
+        if (cmd.isBlank()) return
+        val probe = probeOf(p)
         if (aliveUrl(probe)) return
         Termux.run(c, cmd)
         repeat(if (":3001" in p.url) 90 else 45) { if (aliveUrl(probe)) return; Thread.sleep(1000) }
@@ -137,7 +179,9 @@ object Api {
 
 object Termux {
     const val START_OMNI = "nohup omniroute > ~/omniroute.log 2>&1 &"
-    const val START_FREE = "cd ~/freellmapi && nohup npm run dev > ~/freellmapi.log 2>&1 &"
+    /** Server only (workspace "server"): no Vite client, lighter for the phone. */
+    const val START_FREE = "cd ~/freellmapi && nohup npm run dev -w server > ~/freellmapi.log 2>&1 &"
+    const val START_FREE_DASH = "cd ~/freellmapi && nohup npm run dev -w client > ~/freellmapi-client.log 2>&1 &"
     const val START = "pgrep -x ollama >/dev/null || (nohup ollama serve >/dev/null 2>&1 &)"
 
     /** Runs a command in Termux and reports (exitCode, output) back. Returns false if Termux can't be reached. */
@@ -174,9 +218,16 @@ object Termux {
     fun ub(cmd: String) = "proot-distro login ubuntu -- bash -c '" + cmd.replace("'", "'\\''") + "'"
 
     private fun promptB64(h: List<Msg>): String {
-        val sb = StringBuilder("Continue this conversation and answer the last User message.\n\n")
-        h.filter { it.role != "system" }.takeLast(8).forEach { sb.append(if (it.role == "user") "User: " else "Assistant: ").append(it.text).append("\n\n") }
-        return android.util.Base64.encodeToString(sb.toString().takeLast(6000).toByteArray(), android.util.Base64.NO_WRAP)
+        val sys = h.firstOrNull { it.role == "system" }?.text?.take(6000)
+        val conv = StringBuilder()
+        h.filter { it.role != "system" }.takeLast(8).forEach { conv.append(if (it.role == "user") "User: " else "Assistant: ").append(it.text).append("\n\n") }
+        val full = (if (sys != null) "System context:\n$sys\n\n" else "") + "Continue this conversation and answer the last User message.\n\n" + conv.toString().takeLast(6000)
+        return android.util.Base64.encodeToString(full.toByteArray(), android.util.Base64.NO_WRAP)
+    }
+
+    fun kiloInner(model: String, cfgB64: String, h: List<Msg>, pid: String): String {
+        val m = model.filter { it.isLetterOrDigit() || it in ".:_-/" }
+        return "KILO_CONFIG_CONTENT=\"\$(echo $cfgB64 | base64 -d)\" kilo run -m $pid/$m \"\$(echo ${promptB64(h)} | base64 -d)\" 2>&1"
     }
 
     fun opencodeCmd(model: String, h: List<Msg>): String {
@@ -189,10 +240,7 @@ object Termux {
         val m = model.filter { it.isLetterOrDigit() || it in ".:_-/" }
         val env = if (omniKey.isNullOrBlank()) "ANTHROPIC_BASE_URL=http://127.0.0.1:11434 ANTHROPIC_AUTH_TOKEN=ollama ANTHROPIC_API_KEY="
         else "ANTHROPIC_BASE_URL=http://127.0.0.1:20128 ANTHROPIC_AUTH_TOKEN=" + omniKey.filter { it.isLetterOrDigit() || it in "._-" } + " ANTHROPIC_API_KEY= ANTHROPIC_MODEL=" + m
-        val sb = StringBuilder("Continue this conversation and answer the last User message.\n\n")
-        h.filter { it.role != "system" }.takeLast(8).forEach { sb.append(if (it.role == "user") "User: " else "Assistant: ").append(it.text).append("\n\n") }
-        val prompt = sb.toString().takeLast(6000)
-        val b64 = android.util.Base64.encodeToString(prompt.toByteArray(), android.util.Base64.NO_WRAP)
+        val b64 = promptB64(h)
         return "proot-distro login ubuntu -- bash -c 'export PATH=/root/.local/bin:\$PATH; mkdir -p ~/project; cd ~/project; " +
             "$env claude --model $m -p \"\$(echo $b64 | base64 -d)\" 2>&1'"
     }
