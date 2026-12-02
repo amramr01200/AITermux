@@ -24,11 +24,14 @@ class MainActivity : ComponentActivity() {
         }
         Store.init(this)
         tts = TextToSpeech(this) {}
-        requestPermissions(arrayOf("com.termux.permission.RUN_COMMAND", Manifest.permission.RECORD_AUDIO), 1)
+        requestPermissions(arrayOf("com.termux.permission.RUN_COMMAND", Manifest.permission.RECORD_AUDIO, Manifest.permission.POST_NOTIFICATIONS), 1)
         handle(intent)
         lifecycleScope.launch { discover() }
         setContent { App(this) }
     }
+
+    override fun onStart() { super.onStart(); Store.visible = true }
+    override fun onStop() { Store.visible = false; super.onStop() }
 
     override fun onNewIntent(intent: Intent) { super.onNewIntent(intent); handle(intent) }
 
@@ -49,6 +52,23 @@ class MainActivity : ComponentActivity() {
 
     /** Auto-start Ollama (optional) and auto-discover servers on saved hosts. */
     private suspend fun discover() {
+        runCatching { Store.dedupe() }
+        runCatching { ensureFreeLlmApi(this@MainActivity) }
+        lifecycleScope.launch { runCatching { initSetup(this@MainActivity) } }
+        // Essential providers (FreeLLMAPI by default) are started through Termux right away; the rest start only when used.
+        lifecycleScope.launch {
+            for (p in Store.provs.toList().filter { Store.essential(it) }) {
+                val se = startAndWait(this@MainActivity, p)
+                if (se != null) { Health.markStopped(p, se); continue }
+                val ms = withContext(Dispatchers.IO) { runCatching { Api.models(p) }.getOrNull() }
+                if (ms != null) {
+                    val i = Store.provs.indexOfFirst { it.id == p.id }
+                    if (i >= 0) Store.provs[i] = Store.merge(Store.provs[i], ms)
+                    Health.fetchOk(p)
+                }
+                Store.save()
+            }
+        }
         if (Store.autoOllama) { Termux.run(this, Termux.START); delay(3000) }
         for (h in Store.hosts.toList()) {
             val url = "http://$h"
@@ -57,8 +77,11 @@ class MainActivity : ComponentActivity() {
             Store.provs.add(Prov(uid(), "Ollama $h", url, "", "termux", ms)); Store.save()
         }
         // Silent refresh: new models are added, vanished ones are kept as "old".
-        for (p in Store.provs.toList()) {
-            val ms = withContext(Dispatchers.IO) { runCatching { Api.models(p) }.getOrNull() } ?: continue
+        for (p in Store.provs.toList().filter { !Store.essential(it) }) {
+            val rr = withContext(Dispatchers.IO) { runCatching { Api.models(p) } }
+            val ms = rr.getOrNull()
+            if (ms == null) { Health.fetchFailed(p, rr.exceptionOrNull()?.message ?: ""); continue }
+            Health.fetchOk(p)
             val i = Store.provs.indexOfFirst { it.id == p.id }
             if (i >= 0) Store.provs[i] = Store.merge(Store.provs[i], ms)
         }
