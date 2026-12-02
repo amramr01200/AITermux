@@ -119,6 +119,13 @@ fun isVision(m: String) = Regex("llava|vision|vl\\b|-vl|gemma3|gpt-4o|gpt-4\\.1|
                     dismissButton = { TextButton({ java.io.File(act.filesDir, "crash.txt").delete(); crash = null }) { Text(t("إغلاق", "Close"), color = Gold) } })
             }
             if (Store.askSetup) SetupDialog(act)
+            Store.confirm?.let { c ->
+                AlertDialog(onDismissRequest = { c.second.complete(false) }, containerColor = Sf,
+                    title = { G(t("أمر يحتاج موافقتك", "Command needs your approval"), 18, true, Gold) },
+                    text = { Column(Modifier.verticalScroll(rememberScrollState())) { SelectionContainer { G(c.first.take(1200), 13) } } },
+                    confirmButton = { TextButton({ c.second.complete(true) }) { Text(t("نفّذ", "Run"), color = Gold) } },
+                    dismissButton = { TextButton({ c.second.complete(false) }) { Text(t("إلغاء", "Cancel"), color = Gold) } })
+            }
             Box(Modifier.fillMaxSize().background(Color.Black).pointerInput(Unit) {
                 awaitEachGesture {
                     awaitFirstDown(requireUnconsumed = false)
@@ -740,6 +747,7 @@ fun isVision(m: String) = Regex("llava|vision|vl\\b|-vl|gemma3|gpt-4o|gpt-4\\.1|
                 scope.launch { diag = t("جارٍ الفحص…", "Checking…"); diag = diagnose(act) }
             }
             GBtn(t("استرجاع النماذج المحذوفة (${Store.hidden.size})", "Restore deleted models (${Store.hidden.size})")) { Store.hidden.clear(); Store.save() }
+            CloudCards(act) { diag = it }
             SetupCards(act) { diag = it }
             G(t("الوضع الموحد (المنفذ 3001)", "Unified mode (port 3001)"), 17, true, Gold, Modifier.padding(top = 16.dp))
             G(t("يعمل FreeLLMAPI وحده تلقائياً عند فتح التطبيق. أضف Ollama وOmniRoute وأي أداة كـ«نقطة نهاية OpenAI مخصصة» في لوحته، فتظهر كلها عبر 3001 ولا يعمل في Termux غير خادم واحد. ويُشغَّل Ollama تلقائياً فقط عند استخدام أحد نماذجه.", "Only FreeLLMAPI starts automatically. Add Ollama, OmniRoute and any tool as a custom OpenAI-compatible endpoint in its dashboard, so everything appears through 3001 and only one server runs in Termux. Ollama starts only when one of its models is used."), 13)
