@@ -1,3 +1,7 @@
 # AI+Termux
-Kotlin + Jetpack Compose. ارفع المجلد على GitHub؛ سيبني GitHub Actions ملف APK تلقائياً (Actions ← Build APK ← Artifacts).
-تعليمات Termux داخل التطبيق: الترس ← الإعدادات.
+
+Kotlin + Jetpack Compose. ارفع المجلد كاملاً (مع المجلد المخفي `.github`) على GitHub،
+ثم Actions ← Build APK ← Artifacts لتنزيل التطبيق.
+
+داخل التطبيق: الترس ← الإضافة ← "أدوات CLI" لتثبيت وتشغيل Claude Code وOpenCode وOmniRoute وFreeLLMAPI،
+وزر "ربط الجميع وتحديث كل النماذج" في أعلى شاشة الإضافة.
