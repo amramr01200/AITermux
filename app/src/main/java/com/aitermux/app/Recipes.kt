@@ -56,3 +56,15 @@ suspend fun runRecipe(act: MainActivity, r: Recipe, what: String): String {
     return if (what == "check") (if (x.first == 0) "✓ " + t("جاهزة", "ready") else "✗ " + t("غير مثبّتة", "not installed"))
     else (if (x.first == 0) "✓ " else "✗ ") + r.name + (if (x.first != 0) "\n" + x.second.takeLast(200) else "")
 }
+
+/** Reverse-engineering / analysis tools (use them only on apps and files you own or are allowed to analyse). */
+fun reRecipes(): List<Recipe> = listOf(
+    Recipe(uid(), "apktool", "pkg install -y apktool", "", 0, "command -v apktool", "Decode / rebuild APK resources."),
+    Recipe(uid(), "jadx", "pkg install -y jadx", "", 0, "command -v jadx", "APK / DEX to Java decompiler (may be missing from your repo)."),
+    Recipe(uid(), "radare2", "pkg install -y radare2", "", 0, "command -v r2", "Binary analysis framework."),
+    Recipe(uid(), "binwalk", "pip install binwalk", "", 0, "command -v binwalk", "Firmware / file signature scanner."),
+    Recipe(uid(), "frida-tools", "pip install frida-tools", "", 0, "command -v frida", "Dynamic instrumentation (may not install on Android)."),
+    Recipe(uid(), "DS-Bot (DSH Web)", "pkg install -y nodejs-lts git python build-essential && npm install -g pnpm && npx -y @deepseek-ai/dsh@0.2.2-rc.1 plugin --profile web add ds-bot",
+        "cd ~ && nohup npx -y @deepseek-ai/dsh@0.2.2-rc.1 web > ~/dsbot.log 2>&1 &", 0, "[ -d ~/.dsh ]",
+        "EXPERIMENTAL: multi-agent bot team on DeepSeek Harness. Needs Node 22.19+ and a model key set inside DSH. The web address is printed in ~/dsbot.log.")
+)

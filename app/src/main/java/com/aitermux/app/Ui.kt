@@ -141,6 +141,8 @@ fun isVision(m: String) = Regex("llava|vision|vl\\b|-vl|gemma3|gpt-4o|gpt-4\\.1|
                 when (screen) {
                     "chat" -> ChatScreen(act) { screen = it }
                     "primary" -> PrimaryScreen { screen = "chat" }
+                    "code" -> CodeScreen(act) { screen = "chat" }
+                    "agent" -> AgentScreen(act) { screen = "chat" }
                     "preview" -> PreviewScreen(UiState.previewHtml) { screen = "chat" }
                     "lib" -> Library(act, { webUrl = it; screen = "web" }) { screen = "chat" }
                     "web" -> WebScreen(webUrl) { screen = "lib" }
@@ -159,13 +161,14 @@ fun isVision(m: String) = Regex("llava|vision|vl\\b|-vl|gemma3|gpt-4o|gpt-4\\.1|
     var input by remember { mutableStateOf("") }
     var busy by BusyDelegate
     val atts = remember { mutableStateListOf<Att>() }
-    var selKey by remember { mutableStateOf<String?>(Store.selKey ?: if (Store.primaryOn) "PRIMARY" else null) }
+    var selKey by remember { mutableStateOf<String?>(Store.selKey ?: (if (Store.autoOn) "AUTO" else if (Store.primaryOn) "PRIMARY" else null)) }
     var pendingHtml by remember { mutableStateOf("") }
     var menu by remember { mutableStateOf(false) }
     var gear by remember { mutableStateOf(false) }
     var hist by remember { mutableStateOf(false) }
     var dl by remember { mutableStateOf(false) }
     var attachMenu by remember { mutableStateOf(false) }
+    var pendingSend by remember { mutableStateOf(false) }
     Fresh.prepare()
     val entries = Store.provs.flatMap { p -> p.models.map { Entry(p, it) } + p.old.map { Entry(p, it, true) } }
         .filter { !Fresh.stale(it.m) }
@@ -175,8 +178,11 @@ fun isVision(m: String) = Regex("llava|vision|vl\\b|-vl|gemma3|gpt-4o|gpt-4\\.1|
     val starE = entries.firstOrNull { it.key == Store.star }
     val cur = if (chat.title.startsWith("🤖")) (starE ?: sel) else sel
     val usePrimary = selKey == "PRIMARY" && Store.primary.isNotBlank()
+    val useAuto = selKey == "AUTO"
     LaunchedEffect(selKey) {
         Store.selKey = selKey
+        val au = selKey == "AUTO"
+        if (Store.autoOn != au) { Store.autoOn = au; Store.saveRecipes() }
         val on = selKey == "PRIMARY"
         if (Store.primaryOn != on) { Store.primaryOn = on; Store.save() }
     }
@@ -197,7 +203,7 @@ fun isVision(m: String) = Regex("llava|vision|vl\\b|-vl|gemma3|gpt-4o|gpt-4\\.1|
     val pickImages = rememberLauncherForActivityResult(ActivityResultContracts.PickMultipleVisualMedia(12)) { us -> addUris(us) }
     val pickFiles = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { us -> addUris(us) }
     val stt = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { r ->
-        r.data?.getStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS)?.firstOrNull()?.let { input = (input + " " + it).trim() }
+        r.data?.getStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS)?.firstOrNull()?.let { input = (input + " " + it).trim(); if (Store.voiceChat) pendingSend = true }
     }
 
     val saveHtml = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("text/html")) { u ->
@@ -233,7 +239,7 @@ fun isVision(m: String) = Regex("llava|vision|vl\\b|-vl|gemma3|gpt-4o|gpt-4\\.1|
         val text = input.trim()
         if ((text.isEmpty() && atts.isEmpty()) || busy) return
         val e = cur
-        if (!usePrimary && e == null) { Toast.makeText(act, t("أضف مزوداً أولاً من الترس ← الإضافة", "Add a provider first (gear → Add)"), Toast.LENGTH_LONG).show(); return }
+        if (!usePrimary && !useAuto && e == null) { Toast.makeText(act, t("أضف مزوداً أولاً من الترس ← الإضافة", "Add a provider first (gear → Add)"), Toast.LENGTH_LONG).show(); return }
         var body = text
         val imgs = mutableListOf<String>()
         var budget = 60000
@@ -253,7 +259,9 @@ fun isVision(m: String) = Regex("llava|vision|vl\\b|-vl|gemma3|gpt-4o|gpt-4\\.1|
         val h = chat.msgs + Msg("user", label)
         val clean = h.filterNot { it.off || (it.role == "assistant" && it.text.startsWith("⚠")) }
         val base = if (chat.title.startsWith("🤖")) listOf(Msg("system", assistantPrompt())) + clean.filter { it.role != "system" } else clean
-        val hCall = if (Store.design) base.dropLast(1) + Msg("user", DESIGN_PREFIX + label) else base
+        val hCall0 = if (Store.design) base.dropLast(1) + Msg("user", DESIGN_PREFIX + label) else base
+        val mem = if (useAuto || chat.title.startsWith("🤖")) Memory.recall(label) else emptyList()
+        val hCall = if (mem.isEmpty()) hCall0 else hCall0.dropLast(1) + hCall0.last().copy(text = "[" + t("ملاحظات من ذاكرتي", "Notes from my memory") + "]\n" + mem.joinToString("\n---\n") + "\n\n[" + t("الطلب", "Request") + "]\n" + hCall0.last().text)
         chat = chat.copy(title = chat.title.ifBlank { text.take(30).ifBlank { t("محادثة", "Chat") } }, msgs = h, ts = System.currentTimeMillis())
         Store.upsert(chat)
         input = ""; atts.clear(); busy = true
@@ -262,16 +270,21 @@ fun isVision(m: String) = Regex("llava|vision|vl\\b|-vl|gemma3|gpt-4o|gpt-4\\.1|
         Store.job = Store.appScope.launch {
             var hCall2 = hCall
             var imgs2: List<String> = imgs
-            if (imgs.isNotEmpty() && !usePrimary && e != null && !isVision(e.m)) {
+            if (imgs.isNotEmpty() && !usePrimary && !useAuto && e != null && !isVision(e.m)) {
                 val d = describeImages(act, imgs)
                 if (d != null) {
                     imgs2 = emptyList()
                     hCall2 = hCall.dropLast(1) + hCall.last().copy(text = hCall.last().text + "\n\n[" + t("وصف الصورة بواسطة ", "Image described by ") + d.first + "]\n" + d.second.take(4000))
                 }
             }
-            val r: Result<String> = if (usePrimary) primaryCall(act, hCall2, imgs2) else callRoute(act, e!!.p, e.m, hCall2, imgs2)
-            if (!usePrimary && e != null) Health.record(e.p, e.m, r)
-            val reply = r.getOrElse { val m = it.message ?: it.toString(); val loc = e != null && !usePrimary && ("127.0.0.1" in e.p.url || "localhost" in e.p.url || e.p.url.startsWith("termux:")); "⚠ \u2066" + (if (e != null && !usePrimary) "[" + e.p.name + "] " else "") + m + "\u2069" + (if (m.contains("timeout", true) || m.contains("timed out", true)) "\n" + (if (loc) t("الخادم المحلي لا يرد: غالباً أندرويد جمّد Termux أو أنهى عمليته. اترك Termux مفتوحاً، وفعّل Wake lock، واستثنه من توفير البطارية.", "Local server not responding: Android probably froze or killed Termux. Keep Termux open, enable Wake lock, exempt it from battery saving.") else t("المزود لم يرد في الوقت المحدد (دقيقتان). النموذج بطيء أو مشغول أو الشبكة ضعيفة: جرّب نموذجاً أسرع (flash أو mini) أو أعد المحاولة.", "The provider did not answer in time (2 min). The model is slow or busy, or the network is weak: try a faster model (flash/mini) or retry.")) else "") + (if (m.contains("unsupported", true)) "\n" + t("هذا النموذج لا يدعم الدردشة النصية (قد يكون نموذج صور أو فيديو أو صوت). اختر نموذج نص من القائمة.", "This model does not support text chat (it may be an image, video or audio model). Pick a text model.") else "") + (if (m.contains("HTTP 5") || m.contains("invalid character")) "\n" + t("هذا عطل من جهة المزود وليس من التطبيق (غالباً مؤقت). جرّب نموذجاً آخر أو أعد المحاولة لاحقاً.", "This is a provider-side failure, not the app (usually temporary). Try another model or retry later.") else "") }
+            val taskK = Router.classify(text, imgs.isNotEmpty(), Store.design)
+            val callModel: suspend (List<Msg>) -> Result<String> = { msgs ->
+                if (useAuto) autoCall(act, msgs, imgs2, taskK) else if (usePrimary) primaryCall(act, msgs, imgs2) else callRoute(act, e!!.p, e.m, msgs, imgs2)
+            }
+            val toolsOn = Store.toolsOn || chat.title.startsWith("🤖")
+            val r: Result<String> = if (toolsOn && imgs2.isEmpty()) toolLoop(act, hCall2, callModel) else callModel(hCall2)
+            if (!usePrimary && !useAuto && e != null) Health.record(e.p, e.m, r)
+            val reply = r.getOrElse { val m = it.message ?: it.toString(); val loc = e != null && !usePrimary && !useAuto && ("127.0.0.1" in e.p.url || "localhost" in e.p.url || e.p.url.startsWith("termux:")); "⚠ \u2066" + (if (e != null && !usePrimary && !useAuto) "[" + e.p.name + "] " else "") + m + "\u2069" + (if (m.contains("timeout", true) || m.contains("timed out", true)) "\n" + (if (loc) t("الخادم المحلي لا يرد: غالباً أندرويد جمّد Termux أو أنهى عمليته. اترك Termux مفتوحاً، وفعّل Wake lock، واستثنه من توفير البطارية.", "Local server not responding: Android probably froze or killed Termux. Keep Termux open, enable Wake lock, exempt it from battery saving.") else t("المزود لم يرد في الوقت المحدد (دقيقتان). النموذج بطيء أو مشغول أو الشبكة ضعيفة: جرّب نموذجاً أسرع (flash أو mini) أو أعد المحاولة.", "The provider did not answer in time (2 min). The model is slow or busy, or the network is weak: try a faster model (flash/mini) or retry.")) else "") + (if (m.contains("unsupported", true)) "\n" + t("هذا النموذج لا يدعم الدردشة النصية (قد يكون نموذج صور أو فيديو أو صوت). اختر نموذج نص من القائمة.", "This model does not support text chat (it may be an image, video or audio model). Pick a text model.") else "") + (if (m.contains("HTTP 5") || m.contains("invalid character")) "\n" + t("هذا عطل من جهة المزود وليس من التطبيق (غالباً مؤقت). جرّب نموذجاً آخر أو أعد المحاولة لاحقاً.", "This is a provider-side failure, not the app (usually temporary). Try another model or retry later.") else "") }
             val base = if (Store.current.id == chatId) Store.current else (Store.chats.firstOrNull { it.id == chatId } ?: run { Store.busy = false; return@launch })
             val upd = base.copy(msgs = base.msgs + Msg("assistant", reply), ts = System.currentTimeMillis())
             if (Store.current.id == chatId) Store.current = upd
@@ -282,12 +295,17 @@ fun isVision(m: String) = Regex("llava|vision|vl\\b|-vl|gemma3|gpt-4o|gpt-4\\.1|
         Store.job?.invokeOnCompletion { Bg.end(act.applicationContext) }
     }
 
+    LaunchedEffect(pendingSend) { if (pendingSend) { pendingSend = false; send() } }
+    LaunchedEffect(Store.sttTick) {
+        if (Store.voiceChat && Store.sttTick > 0 && !busy && Store.visible)
+            stt.launch(Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM).putExtra(RecognizerIntent.EXTRA_LANGUAGE, if (Store.lang == "ar") "ar" else "en"))
+    }
     Column(Modifier.fillMaxSize().imePadding()) {
         // Top bar
         Row(Modifier.fillMaxWidth().padding(6.dp), verticalAlignment = Alignment.CenterVertically) {
             Box(Modifier.weight(1f)) {
                 OutlinedButton({ menu = true }, border = BorderStroke(1.dp, Gold)) {
-                    val txt = if (usePrimary) "⭐ " + Store.primary else cur?.let { e ->
+                    val txt = if (useAuto) "🧠 " + t("تلقائي", "Auto") else if (usePrimary) "⭐ " + Store.primary else cur?.let { e ->
                         val same = entries.filter { it.m == e.m }
                         (if (e.key == Store.star) "★ " else "") + (if (e.old) "⌛ " else "") + (if (e.p.kind == "termux") "T " else "") + short(e.m) + (if (same.size > 1) " (${same.indexOf(e) + 1})" else "") + (if (isVision(e.m)) " 👁" else "")
                     } ?: t("اختر نموذجاً", "Select model")
@@ -300,11 +318,12 @@ fun isVision(m: String) = Regex("llava|vision|vl\\b|-vl|gemma3|gpt-4o|gpt-4\\.1|
                 else chat = Chat(uid(), "🤖 " + t("المساعد", "Assistant"), listOf(Msg("system", assistantPrompt())), System.currentTimeMillis())
             }) { Icon(Icons.Default.SmartToy, null, tint = Gold) }
             IconButton({ Store.design = !Store.design; Toast.makeText(act, if (Store.design) t("وضع التصميم: تشغيل — اطلب صفحة أو تطبيقاً", "Design mode ON — ask for a page or app") else t("وضع التصميم: إيقاف", "Design mode OFF"), Toast.LENGTH_SHORT).show() }) { Icon(Icons.Default.Palette, null, tint = if (Store.design) Color.White else Gold) }
+            IconButton({ Store.speak = !Store.speak; Store.save(); if (!Store.speak) act.stopSpeaking() }) { Icon(if (Store.speak) Icons.Default.VolumeUp else Icons.Default.VolumeOff, null, tint = if (Store.speak) Color.White else Gold) }
             IconButton({ hist = true }) { Icon(Icons.Default.History, null, tint = Gold) }
             Box {
                 IconButton({ gear = true }) { Icon(Icons.Default.Settings, null, tint = Gold) }
                 DropdownMenu(gear, { gear = false }, containerColor = Sf) {
-                    listOf("primary" to t("النموذج الأساسي", "Primary model"), "lib" to t("مكتبتي", "My library"), "add" to t("الإضافة", "Add"), "lang" to t("اللغة", "Language"), "set" to t("الإعدادات", "Settings")).forEach { (k, l) ->
+                    listOf("primary" to t("النموذج الأساسي", "Primary model"), "code" to t("تعديل الأكواد", "Code editor"), "agent" to t("المتحكم الصوتي", "Voice controller"), "lib" to t("مكتبتي", "My library"), "add" to t("الإضافة", "Add"), "lang" to t("اللغة", "Language"), "set" to t("الإعدادات", "Settings")).forEach { (k, l) ->
                         DropdownMenuItem(text = { G(l) }, onClick = { gear = false; go(k) })
                     }
                 }
@@ -335,6 +354,12 @@ fun isVision(m: String) = Regex("llava|vision|vl\\b|-vl|gemma3|gpt-4o|gpt-4\\.1|
                                     chat = chat.copy(msgs = chat.msgs.map { x -> if (x === m) x.copy(off = !x.off) else x })
                                     Store.upsert(chat)
                                 }) { Text(if (m.off) t("↩ تضمين", "↩ Include") else t("🚫 استبعاد", "🚫 Exclude"), color = Gold, fontSize = fs(12)) }
+                                if (!me) TextButton({
+                                    val ix = chat.msgs.indexOfFirst { it === m }
+                                    val q = chat.msgs.subList(0, maxOf(ix, 0)).lastOrNull { it.role == "user" }?.text ?: ""
+                                    Memory.add(q.take(80).ifBlank { "note" }, m.text, "chat")
+                                    Toast.makeText(act, t("حُفظ في ذاكرتك", "Saved to your memory"), Toast.LENGTH_SHORT).show()
+                                }) { Text("💾", color = Gold, fontSize = fs(12)) }
                                 if (!me) TextButton({ retry(m) }) { Text(t("↻ بنموذج آخر", "↻ Other model"), color = Gold, fontSize = fs(12)) }
                             }
                         }
@@ -378,6 +403,9 @@ fun isVision(m: String) = Regex("llava|vision|vl\\b|-vl|gemma3|gpt-4o|gpt-4\\.1|
             text = { Column {
                 F(t("بحث", "Search"), q) { q = it }
                 LazyColumn(Modifier.heightIn(max = 420.dp)) {
+                    if (q.isBlank()) item {
+                        TextButton({ selKey = "AUTO"; menu = false }) { G("🧠 " + t("تلقائي: أفضل نموذج لكل طلب", "Auto: best model per request"), 14, true, Gold) }
+                    }
                     if (Store.primary.isNotBlank() && q.isBlank()) item {
                         TextButton({ selKey = "PRIMARY"; menu = false }) { G("⭐ " + t("الأساسي: ", "Primary: ") + Store.primary + " (" + routesFor(Store.primary).count { enabledRoute(it) } + ")", 14, true, Gold) }
                     }
@@ -636,6 +664,7 @@ fun isVision(m: String) = Regex("llava|vision|vl\\b|-vl|gemma3|gpt-4o|gpt-4\\.1|
             Sec(t("إضافة أداة", "Add a tool")) {
                 G(t("الأدوات المُدارة: FreeLLMAPI وOmniRoute وKilo (من قسم أدوات CLI). أضف أي أداة أخرى برابطها وأمر تشغيلها.", "Managed tools: FreeLLMAPI, OmniRoute and Kilo (CLI tools section). Add any other tool with its URL and start command."), 13)
                 GBtn("+ " + t("إضافة أداة", "Add tool")) { addTool = true }
+                GBtn(t("جلب أدوات من Termux (بلا تكرار)", "Fetch tools from Termux (no duplicates)"), Modifier.padding(top = 4.dp)) { Store.appScope.launch { toast(t("جارٍ الجلب…", "Fetching…")); toast(fetchTermuxTools(act)) } }
             }
             // CLI tools
             Sec(t("أدوات CLI (تثبيت وتحديث وتشغيل)", "CLI tools (install, update, run)")) {
@@ -747,7 +776,10 @@ fun isVision(m: String) = Regex("llava|vision|vl\\b|-vl|gemma3|gpt-4o|gpt-4\\.1|
                 scope.launch { diag = t("جارٍ الفحص…", "Checking…"); diag = diagnose(act) }
             }
             GBtn(t("استرجاع النماذج المحذوفة (${Store.hidden.size})", "Restore deleted models (${Store.hidden.size})")) { Store.hidden.clear(); Store.save() }
+            VoiceCard(act)
             CloudCards(act) { diag = it }
+            RouterCard()
+            ToolsCard(act) { diag = it }
             SetupCards(act) { diag = it }
             G(t("الوضع الموحد (المنفذ 3001)", "Unified mode (port 3001)"), 17, true, Gold, Modifier.padding(top = 16.dp))
             G(t("يعمل FreeLLMAPI وحده تلقائياً عند فتح التطبيق. أضف Ollama وOmniRoute وأي أداة كـ«نقطة نهاية OpenAI مخصصة» في لوحته، فتظهر كلها عبر 3001 ولا يعمل في Termux غير خادم واحد. ويُشغَّل Ollama تلقائياً فقط عند استخدام أحد نماذجه.", "Only FreeLLMAPI starts automatically. Add Ollama, OmniRoute and any tool as a custom OpenAI-compatible endpoint in its dashboard, so everything appears through 3001 and only one server runs in Termux. Ollama starts only when one of its models is used."), 13)
@@ -803,9 +835,13 @@ fun assistantPrompt(): String = buildString {
     append("- النموذج الأساسي: عائلة (qwen/claude/gpt...) تُجمَّع لها كل المسارات المجانية وتُجرَّب بالترتيب مع انتقال صامت عند الفشل.\n")
     append("- الإعدادات: وضع 3001 الموحد، النماذج الجديدة فقط (حد أدنى للجيل لكل عائلة)، حالة المزودين (حالة وسبب وحل ورابط الصفحة)، فحص الاتصال بـTermux.\n")
     append("- الرد يستمر في الخلفية مع إشعار. كل رد يمكن نسخه أو استبعاده من سياق النموذج أو إعادته بنموذج آخر. المرفقات: صور وملفات متعددة.\n")
+    append("- أدوات النماذج: في المساعد 🤖 (وفي أي دردشة إذا فعّلت «الأدوات للنماذج» في الإعدادات) يستطيع النموذج استدعاء أدوات التطبيق: أوامر Termux، الوصفات، قراءة الملفات، الذاكرة، الجرد، توجيه مهمة لأفضل نموذج، التعلم من الويب، المتحكم الصوتي، وأدوات خوادم MCP مثل DS-Bot.\n")
+    append("- المتحكم الصوتي (الترس): يقرأ شاشة الهاتف عبر خدمة إمكانية الوصول وينفذ نقرات وكتابة بعد موافقتك على الحساس، ولا يعمل في تطبيقات البنوك والمحافظ وكلمات المرور. زر السماعة في الأعلى يشغّل/يوقف الصوت.\n")
     append("- التشغيل: التطبيق يأمر Termux عبر RUN_COMMAND (يتطلب allow-external-apps). المزود المحلي (FreeLLMAPI المنفذ 3001، OmniRoute 20128، Ollama 11434) يُشغَّل بأمره المحفوظ عند الحاجة، وFreeLLMAPI وحده تلقائياً عند الفتح.\n")
     append("- الشيفرة: Ui.kt (الشاشات والمنطق)، Api.kt (HTTP وأوامر Termux)، Store.kt (البيانات والحفظ)، Health.kt (صلاحية النماذج والمزودين)، Fresh.kt (إخفاء القديم)، Bg.kt (الخدمة والإشعار)، MainActivity.kt (الإقلاع).\n\n")
     append("== اللقطة الحيّة ==\n")
+    if (Store.inventory.isNotBlank()) append("== برامج المستخدم ==\n" + Store.inventory.take(3500) + "\n")
+    if (Store.notes.isNotEmpty()) append("ملاحظات في ذاكرتي: " + Memory.all().takeLast(12).joinToString("، ") { it.title } + "\n")
     append("مزودون: ${Store.provs.size} | أدوات: ${Store.tools.size} | النموذج الأساسي: ${Store.primary.ifBlank { "غير محدد" }} (${if (Store.primaryOn) "مفعّل" else "غير مفعّل"}) | إخفاء القديم: ${if (Store.hideOld) "نعم" else "لا"} | وضع التصميم: ${if (Store.design) "تشغيل" else "إيقاف"}\n")
     Store.provs.forEach { p ->
         val st = Store.provState[p.id]?.split('|', limit = 4)

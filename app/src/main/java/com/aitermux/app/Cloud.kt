@@ -76,6 +76,19 @@ suspend fun sbSync(): String = withContext(Dispatchers.IO) {
                 .put("last_ok", java.time.Instant.ofEpochMilli(ts).toString()))
         }
         out.add(upsert("model_stats", st, "user_id,model_key"))
+        val ts = JSONArray()
+        for ((k, v) in Store.taskStats) {
+            val p = k.split('|', limit = 3)
+            if (p.size < 3) continue
+            val pn = Store.provs.firstOrNull { it.id == p[1] }?.name ?: continue
+            val n = v.split(',')
+            ts.put(JSONObject().put("task", p[0]).put("model_key", pn + "|" + p[2]).put("ok_count", n.getOrNull(0)?.toIntOrNull() ?: 0)
+                .put("fail_count", n.getOrNull(1)?.toIntOrNull() ?: 0).put("avg_ms", n.getOrNull(2)?.toLongOrNull() ?: 0L))
+        }
+        out.add(upsert("task_stats", ts, "user_id,task,model_key"))
+        val mem = JSONArray()
+        for (n in Memory.all()) mem.put(JSONObject().put("kind", "method").put("title", n.title).put("body", n.body + (if (n.source.isNotBlank()) "\n\nSource: " + n.source else "")))
+        out.add(upsert("memory", mem, "user_id,title"))
         val h = authed() ?: return@runCatching "✗ " + t("سجّل الدخول أولاً", "Sign in first")
         val runs = JSONArray()
         for (l in Store.cmdLog.takeLast(50)) {
@@ -120,13 +133,27 @@ create table if not exists public.model_stats (
 create table if not exists public.memory (
   id bigserial primary key,
   user_id uuid not null default auth.uid() references auth.users(id) on delete cascade,
-  kind text, title text, body text, tags text[], created_at timestamptz default now());
+  kind text, title text, body text, tags text[], created_at timestamptz default now(), unique (user_id, title));
+create table if not exists public.task_stats (
+  user_id uuid not null default auth.uid() references auth.users(id) on delete cascade,
+  task text not null, model_key text not null, ok_count int default 0, fail_count int default 0, avg_ms bigint default 0,
+  updated_at timestamptz default now(), primary key (user_id, task, model_key));
+alter table public.task_stats enable row level security;
+drop policy if exists "own task stats" on public.task_stats;
+create policy "own task stats" on public.task_stats for all using (auth.uid() = user_id) with check (auth.uid() = user_id);
+do $$ begin
+  alter table public.memory add constraint memory_user_title_key unique (user_id, title);
+exception when duplicate_object or duplicate_table then null; end $$;
 alter table public.recipes enable row level security;
 alter table public.runs enable row level security;
 alter table public.model_stats enable row level security;
 alter table public.memory enable row level security;
+drop policy if exists "own recipes" on public.recipes;
 create policy "own recipes" on public.recipes for all using (auth.uid() = user_id) with check (auth.uid() = user_id);
+drop policy if exists "own runs" on public.runs;
 create policy "own runs" on public.runs for all using (auth.uid() = user_id) with check (auth.uid() = user_id);
+drop policy if exists "own stats" on public.model_stats;
 create policy "own stats" on public.model_stats for all using (auth.uid() = user_id) with check (auth.uid() = user_id);
+drop policy if exists "own memory" on public.memory;
 create policy "own memory" on public.memory for all using (auth.uid() = user_id) with check (auth.uid() = user_id);
 """.trimIndent()

@@ -54,6 +54,19 @@ object Store {
     val cmdLog = mutableStateListOf<String>()
     /** "risky" = ask only before dangerous commands, "all" = ask before every command, "auto" = never ask (still logged). */
     var autonomy by mutableStateOf("risky")
+    val taskStats = mutableStateMapOf<String, String>()
+    val notes = mutableStateListOf<String>()
+    val mcpServers = mutableStateListOf<String>()
+    var toolsOn by mutableStateOf(false)
+    var inventory by mutableStateOf("")
+    var speaking by mutableStateOf(false)
+    var voiceChat by mutableStateOf(false)
+    var sttTick by mutableStateOf(0)
+    var screenLocalOnly by mutableStateOf(false)
+    @Volatile var agentStop = false
+    val agentLog = mutableStateListOf<String>()
+    var autoOn by mutableStateOf(false)
+    var routerFreeOnly by mutableStateOf(true)
     var confirm by mutableStateOf<Pair<String, CompletableDeferred<Boolean>>?>(null)
 
     private fun recipesFile() = File(f.parentFile, "recipes.json")
@@ -61,7 +74,8 @@ object Store {
     fun saveRecipes() {
         val a = JSONArray()
         for (r in recipes) a.put(JSONObject().put("id", r.id).put("name", r.name).put("install", r.install).put("start", r.start).put("port", r.port).put("check", r.check).put("notes", r.notes))
-        val s = JSONObject().put("autonomy", autonomy).put("recipes", a).put("log", JSONArray(cmdLog.toList())).toString(2)
+        val s = JSONObject().put("autonomy", autonomy).put("recipes", a).put("log", JSONArray(cmdLog.toList()))
+            .put("tasks", JSONObject(taskStats.toMap())).put("notes", JSONArray(notes.toList())).put("mcp", JSONArray(mcpServers.toList())).put("inv", inventory).put("autoOn", autoOn).put("freeOnly", routerFreeOnly).toString(2)
         io.execute { runCatching { recipesFile().writeText(s) } }
     }
 
@@ -71,6 +85,11 @@ object Store {
             if (file.exists()) {
                 val o = JSONObject(file.readText())
                 autonomy = o.optString("autonomy", "risky")
+                autoOn = o.optBoolean("autoOn"); routerFreeOnly = o.optBoolean("freeOnly", true)
+                inventory = o.optString("inv")
+                o.optJSONArray("mcp")?.let { a -> for (i in 0 until a.length()) mcpServers.add(a.getString(i)) }
+                o.optJSONArray("notes")?.let { a -> for (i in 0 until a.length()) notes.add(a.getString(i)) }
+                o.optJSONObject("tasks")?.let { m -> for (k in m.keys()) taskStats[k] = m.getString(k) }
                 o.optJSONArray("recipes")?.let { a -> for (i in 0 until a.length()) { val r = a.getJSONObject(i); recipes.add(Recipe(r.optString("id", uid()), r.optString("name"), r.optString("install"), r.optString("start"), r.optInt("port"), r.optString("check"), r.optString("notes"))) } }
                 o.optJSONArray("log")?.let { a -> for (i in 0 until a.length()) cmdLog.add(a.getString(i)) }
             }
@@ -151,6 +170,8 @@ object Store {
         if (famMin.isEmpty()) for (fm in Fresh.FAMILIES) famMin[fm] = Fresh.DEFAULTS[fm] ?: ""
         loadSetup()
         loadRecipes()
+        screenLocalOnly = tokens["screen_local"] == "1"
+        toolsOn = tokens["tools_on"] == "1"
     }
 
     private fun provJson(p: Prov) = JSONObject().put("id", p.id).put("name", p.name).put("url", p.url)

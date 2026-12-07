@@ -35,6 +35,16 @@ object Api {
         return (if (isLocalUrl(url)) localHttp else fastHttp).newCall(rb.build()).execute().use { it.code to (it.body?.string() ?: "") }
     }
 
+    /** Like [callH] but also returns the response headers (lower-cased names). */
+    fun callHR(method: String, url: String, headers: Map<String, String>, body: String? = null): Triple<Int, String, Map<String, String>> {
+        val rb = Request.Builder().url(norm(url))
+        headers.forEach { (k, v) -> rb.header(k, v) }
+        rb.method(method, body?.toRequestBody("application/json".toMediaType()))
+        return (if (isLocalUrl(url)) localHttp else fastHttp).newCall(rb.build()).execute().use { r ->
+            Triple(r.code, r.body?.string() ?: "", r.headers.names().associate { it.lowercase() to (r.header(it) ?: "") })
+        }
+    }
+
     /** Generic JSON call that never throws on HTTP errors: returns (status, body). */
     fun call(method: String, url: String, token: String = "", body: String? = null): Pair<Int, String> {
         val rb = Request.Builder().url(norm(url))

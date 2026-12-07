@@ -8,6 +8,8 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.*
@@ -47,10 +49,25 @@ import kotlinx.coroutines.*
         }
     }
     Row {
+        TextButton({
+            val add = reRecipes().filter { n -> Store.recipes.none { it.name == n.name } }
+            Store.recipes.addAll(add); Store.saveRecipes()
+            Toast.makeText(act, "+" + add.size, Toast.LENGTH_SHORT).show()
+        }) { Text(t("أدوات جاهزة (هندسة عكسية، DS-Bot)", "Ready tools (reverse-eng., DS-Bot)"), color = Gold) }
         TextButton({ addRecipe = true }) { Text("+ " + t("وصفة", "Recipe"), color = Gold) }
         TextButton({ setDiag(if (Store.cmdLog.isEmpty()) t("السجل فارغ", "Log is empty") else Store.cmdLog.takeLast(30).reversed().joinToString("\n") { l -> val p = l.split('\t'); (if (p.getOrNull(1) == "0") "✓ " else "✗ ") + p.getOrElse(2) { "" } }) }) { Text(t("سجل الأوامر", "Command log"), color = Gold) }
     }
 
+    var learn by remember { mutableStateOf(false) }
+    if (learn) Ask(t("تعلّم من الويب (Stack Overflow)", "Learn from the web (Stack Overflow)"), listOf(t("ماذا تريد أن يتعلم؟", "What should it learn?") to ""),
+        { v -> learn = false; if (v[0].isNotBlank()) Store.appScope.launch { setDiag(t("جارٍ البحث والتلخيص…", "Searching & summarising…")); setDiag(webLearn(act, v[0].trim())) } }, { learn = false })
+    G(t("الاطلاع على البرامج والذاكرة المعرفية", "Programs & knowledge memory"), 17, true, Gold, Modifier.padding(top = 16.dp))
+    G(t("يجرد التطبيقات المثبّتة وحزم Termux ليعرف المساعد ما عندك، ويحفظ «طرقاً» تتعلمها من الويب أو من ردود النماذج (زر 💾) ويسترجعها عند الطلب المشابه. الملاحظات: ", "Scans installed apps and Termux packages so the assistant knows what you have, and keeps methods learned from the web or from model replies (💾) and recalls them. Notes: ") + Store.notes.size, 12)
+    Row {
+        TextButton({ Store.appScope.launch { setDiag(t("جارٍ الجرد…", "Scanning…")); setDiag(scanInventory(act)) } }) { Text(t("جرد البرامج", "Scan programs"), color = Gold) }
+        TextButton({ learn = true }) { Text(t("تعلّم من الويب", "Learn from web"), color = Gold) }
+        TextButton({ setDiag(if (Store.notes.isEmpty()) t("لا ملاحظات بعد", "No notes yet") else Memory.all().reversed().take(30).joinToString("\n") { "• " + it.title }) }) { Text(t("الملاحظات", "Notes"), color = Gold) }
+    }
     G(t("ذاكرة Supabase", "Supabase memory"), 17, true, Gold, Modifier.padding(top = 16.dp))
     G(t("تُحفظ الوصفات وإحصاءات النماذج وسجل الأوامر في حسابك، وتحميها سياسات RLS فلا يراها غيرك. 1) نفّذ مخطط SQL في لوحة Supabase. 2) أنشئ حساباً بريدياً من هنا. 3) اضغط مزامنة.", "Recipes, model statistics and the command log are kept in your account, protected by RLS. 1) Run the SQL schema in the Supabase dashboard. 2) Create an e-mail account here. 3) Press sync."), 12)
     F("URL", url) { url = it }
@@ -72,5 +89,58 @@ import kotlinx.coroutines.*
         GBtn(t("إنشاء حساب", "Sign up")) { keep(); Store.appScope.launch { setDiag(t("جارٍ…", "Working…")); setDiag(sbAuth(email.trim(), pass, true)) } }
         GBtn(t("دخول", "Sign in")) { keep(); Store.appScope.launch { setDiag(t("جارٍ…", "Working…")); setDiag(sbAuth(email.trim(), pass, false)) } }
         GBtn(t("مزامنة الآن", "Sync now")) { keep(); Store.appScope.launch { setDiag(t("جارٍ المزامنة…", "Syncing…")); setDiag(sbSync()) } }
+    }
+}
+
+/** Settings card: what the smart router would pick for each kind of request right now. */
+@Composable fun RouterCard() {
+    val sig = Store.okAt.size + Store.taskStats.size + Store.provs.size
+    val tops = remember(sig, Store.routerFreeOnly) { Router.TASKS.associateWith { Router.candidates(it).take(3) } }
+    G(t("الموجّه الذكي 🧠", "Smart router 🧠"), 17, true, Gold, Modifier.padding(top = 16.dp))
+    G(t("اختر «🧠 تلقائي» من قائمة النماذج في الدردشة: يصنّف التطبيق طلبك ويجرّب أفضل النماذج المتاحة لنوعه ويتذكر ما نجح، وتُرفع إحصاءاته إلى Supabase عند المزامنة.", "Pick “🧠 Auto” in the chat model list: the app classifies your request, tries the best available models for it and remembers what worked; stats go to Supabase on sync."), 12)
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        G(t("المجاني فقط", "Free only"), 14, modifier = Modifier.weight(1f))
+        Switch(Store.routerFreeOnly, { Store.routerFreeOnly = it; Store.saveRecipes() }, colors = SwitchDefaults.colors(checkedTrackColor = Gold, checkedThumbColor = Color.Black))
+    }
+    Router.TASKS.forEach { task ->
+        val line = tops[task]?.joinToString(" › ") { it.p.name + "/" + it.m.takeLast(26) } ?: ""
+        G(Router.label(task) + ": " + line.ifBlank { "—" }, 12)
+    }
+}
+
+/** Settings card: let models use the app's tools, connect MCP servers (e.g. DS-Bot), import Termux tools. */
+@Composable fun ToolsCard(act: MainActivity, setDiag: (String) -> Unit) {
+    var addMcp by remember { mutableStateOf(false) }
+    var preset by remember { mutableStateOf("") }
+    if (addMcp) Ask(t("إضافة خادم MCP", "Add an MCP server"),
+        listOf(t("الاسم", "Name") to (if (preset.isNotBlank()) "ds-bot" else ""), "URL" to preset, t("الرمز (Bearer token)", "Token (Bearer)") to ""),
+        { v ->
+            addMcp = false
+            if (v[0].isNotBlank() && v[1].startsWith("http")) {
+                Store.mcpServers.removeAll { it.startsWith(v[0].trim() + "\t") }
+                Store.mcpServers.add(v[0].trim().replace('\t', ' ') + "\t" + v[1].trim() + "\t" + v[2].trim()); Store.saveRecipes()
+                Store.appScope.launch { setDiag(Mcp.refresh(v[0].trim())) }
+            }
+        }, { addMcp = false })
+    G(t("أدوات النماذج وخوادم MCP", "Model tools & MCP servers"), 17, true, Gold, Modifier.padding(top = 16.dp))
+    G(t("عند التفعيل يستطيع أي نموذج استدعاء أدوات التطبيق (أوامر Termux، الوصفات، الملفات، الذاكرة، توجيه مهمة لنموذج آخر، المتحكم، وأدوات MCP). في المساعد 🤖 تعمل دائماً. الأوامر الخطرة تحتاج موافقتك.", "When on, any model can call the app's tools (Termux commands, recipes, files, memory, delegating to another model, the controller and MCP tools). Always on in the 🤖 assistant. Risky commands need your approval."), 12)
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        G(t("الأدوات للنماذج في كل دردشة", "Tools for models in every chat"), 14, modifier = Modifier.weight(1f))
+        Switch(Store.toolsOn, { Store.toolsOn = it; Store.tokens["tools_on"] = if (it) "1" else "0"; Store.save() }, colors = SwitchDefaults.colors(checkedTrackColor = Gold, checkedThumbColor = Color.Black))
+    }
+    Mcp.servers().forEach { s ->
+        Column(Modifier.fillMaxWidth().padding(vertical = 3.dp).border(1.dp, Gold.copy(alpha = .4f), RoundedCornerShape(10.dp)).padding(8.dp)) {
+            G(s.first + "  " + s.second, 13, true)
+            G((Mcp.tools[s.first]?.size?.let { "$it " + t("أداة", "tools") } ?: t("لم تُحمَّل بعد", "not loaded yet")), 12, color = Gold)
+            Row {
+                TextButton({ Store.appScope.launch { setDiag(t("جارٍ الاتصال…", "Connecting…")); setDiag(Mcp.refresh(s.first)) } }) { Text(t("اتصال وعرض الأدوات", "Connect & list tools"), color = Gold) }
+                TextButton({ Store.mcpServers.removeAll { it.startsWith(s.first + "\t") }; Mcp.tools.remove(s.first); Store.saveRecipes() }) { Text("🗑", color = Gold) }
+            }
+        }
+    }
+    Row {
+        TextButton({ preset = ""; addMcp = true }) { Text("+ MCP", color = Gold) }
+        TextButton({ preset = "http://127.0.0.1:8797/mcp"; addMcp = true }) { Text("+ DS-Bot", color = Gold) }
+        TextButton({ Store.appScope.launch { setDiag(t("جارٍ الجلب…", "Fetching…")); setDiag(fetchTermuxTools(act)) } }) { Text(t("جلب أدوات من Termux", "Fetch Termux tools"), color = Gold) }
     }
 }

@@ -23,7 +23,13 @@ class MainActivity : ComponentActivity() {
             prevHandler?.uncaughtException(th, ex)
         }
         Store.init(this)
-        tts = TextToSpeech(this) {}
+        tts = TextToSpeech(this) { st ->
+            if (st == TextToSpeech.SUCCESS) tts?.setOnUtteranceProgressListener(object : android.speech.tts.UtteranceProgressListener() {
+                override fun onStart(id: String?) {}
+                override fun onError(id: String?) { Store.speaking = false }
+                override fun onDone(id: String?) { Store.speaking = false; if (Store.voiceChat && Store.visible) Store.sttTick++ }
+            })
+        }
         requestPermissions(arrayOf("com.termux.permission.RUN_COMMAND", Manifest.permission.RECORD_AUDIO, Manifest.permission.POST_NOTIFICATIONS), 1)
         handle(intent)
         lifecycleScope.launch { discover() }
@@ -46,8 +52,30 @@ class MainActivity : ComponentActivity() {
     }
 
     fun say(s: String) {
-        tts?.language = Locale(if (Store.lang == "ar") "ar" else "en")
-        tts?.speak(s.take(3500), TextToSpeech.QUEUE_FLUSH, null, "r")
+        val loc = Locale(if (Store.lang == "ar") "ar" else "en")
+        tts?.language = loc
+        pickVoice(loc)
+        tts?.setPitch(Store.tokens["tts_pitch"]?.toFloatOrNull() ?: 1.15f)
+        tts?.setSpeechRate(Store.tokens["tts_rate"]?.toFloatOrNull() ?: 1.0f)
+        Store.speaking = true
+        tts?.speak(s.replace(Regex("[*#`_>]"), "").take(3500), TextToSpeech.QUEUE_FLUSH, null, "r")
+    }
+
+    fun stopSpeaking() { tts?.stop(); Store.speaking = false }
+
+    /** Voices installed for the current language. */
+    fun voiceNames(): List<String> = runCatching {
+        val lang = if (Store.lang == "ar") "ar" else "en"
+        tts?.voices?.filter { it.locale.language == lang }?.map { it.name }?.sorted() ?: emptyList()
+    }.getOrDefault(emptyList())
+
+    /** The saved voice, else the first one whose name suggests a female voice. */
+    private fun pickVoice(loc: Locale) {
+        val vs = runCatching { tts?.voices }.getOrNull() ?: return
+        val saved = Store.tokens["tts_voice"]
+        val v = vs.firstOrNull { it.name == saved }
+            ?: vs.filter { it.locale.language == loc.language }.firstOrNull { it.name.contains("female", true) || it.name.contains("-f-", true) }
+        if (v != null) tts?.voice = v
     }
 
     /** Auto-start Ollama (optional) and auto-discover servers on saved hosts. */
