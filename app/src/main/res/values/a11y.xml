@@ -1,0 +1,4 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="a11y_desc">AI+Termux assistant: reads the visible screen and performs the taps and typing you ask for. It never works in banking, wallet or password apps.</string>
+</resources>
