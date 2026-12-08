@@ -23,6 +23,15 @@ object Memory {
         Store.saveRecipes()
     }
 
+    private val SECRET = Regex("(?i)(sk-[a-z0-9]{10,}|api[_-]?key|password|passwd|secret|bearer\\s+[a-z0-9._-]{12,}|gsk_|nvapi-|ghp_|xox[bp]-|AIza[0-9A-Za-z_-]{20,})")
+
+    /** Keeps a short note of useful successful exchanges (code / design / reasoning / tool use); never when it looks like it contains a secret. */
+    fun autoLearn(req: String, reply: String, task: String) {
+        if (reply.length < 200 || SECRET.containsMatchIn(req + reply)) return
+        if (task !in setOf("code", "design", "reason") && !reply.startsWith("🧰")) return
+        add("[" + task + "] " + req.take(80), reply.take(900), "auto " + Store.lastRoute)
+    }
+
     /** The notes most related to [q] (simple keyword overlap). */
     fun recall(q: String, k: Int = 3): List<String> {
         val words = Regex("[\\p{L}\\p{N}_]{3,}").findAll(q.lowercase()).map { it.value }.toSet()

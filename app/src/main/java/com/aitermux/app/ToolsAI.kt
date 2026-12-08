@@ -14,6 +14,9 @@ Tools:
 - providers {}: AI providers, models that work and why others do not.
 - ask_model {task: code|design|reason|translate|summary|chat, prompt}: delegate a sub-task to the best model for that task.
 - web_learn {query}: learn a programming method from Stack Overflow and save it.
+- web_fetch {url}: read a public web page as text.
+- web_search {query, source: wiki|github|so}: search Wikipedia, GitHub repositories or Stack Overflow.
+- write_file {path, content}: create or overwrite a file in Termux (the owner sees a diff first; a .bak copy is kept).
 - phone {goal}: operate the phone through the accessibility service (asks the owner first).
 - mcp {server, tool, args}: call a tool on a connected MCP server.
 MCP tools available:
@@ -57,6 +60,9 @@ suspend fun runTool(act: MainActivity, name: String, args: JSONObject): String {
             }
             "ask_model" -> autoCall(act, listOf(Msg("user", args.optString("prompt"))), emptyList(), args.optString("task", "chat").ifBlank { "chat" }).fold({ it.take(3000) + "\n[" + Store.lastRoute + "]" }, { "error: " + (it.message ?: "") })
             "web_learn" -> webLearn(act, args.optString("query"))
+            "web_fetch" -> webFetch(args.optString("url"))
+            "web_search" -> webSearch(args.optString("query"), args.optString("source", "wiki"))
+            "write_file" -> writeFileTool(act, args.optString("path"), args.optString("content"))
             "phone" -> {
                 if (!allowPhone(args.optString("goal"))) "the owner declined phone control"
                 else { runAgent(act, args.optString("goal")); Store.agentLog.takeLast(6).joinToString("\n") }
