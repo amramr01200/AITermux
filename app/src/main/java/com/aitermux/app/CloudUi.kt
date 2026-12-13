@@ -3,12 +3,16 @@ package com.aitermux
 import android.content.Intent
 import android.net.Uri
 import android.widget.Toast
+import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
@@ -50,7 +54,7 @@ import kotlinx.coroutines.*
     }
     Row {
         TextButton({
-            val add = reRecipes().filter { n -> Store.recipes.none { it.name == n.name } }
+            val add = (reRecipes() + raptorRecipe()).filter { n -> Store.recipes.none { it.name == n.name } }
             Store.recipes.addAll(add); Store.saveRecipes()
             Toast.makeText(act, "+" + add.size, Toast.LENGTH_SHORT).show()
         }) { Text(t("أدوات جاهزة (هندسة عكسية، DS-Bot)", "Ready tools (reverse-eng., DS-Bot)"), color = Gold) }
@@ -142,5 +146,123 @@ import kotlinx.coroutines.*
         TextButton({ preset = ""; addMcp = true }) { Text("+ MCP", color = Gold) }
         TextButton({ preset = "http://127.0.0.1:8797/mcp"; addMcp = true }) { Text("+ DS-Bot", color = Gold) }
         TextButton({ Store.appScope.launch { setDiag(t("جارٍ الجلب…", "Fetching…")); setDiag(fetchTermuxTools(act)) } }) { Text(t("جلب أدوات من Termux", "Fetch Termux tools"), color = Gold) }
+    }
+}
+
+/** Settings card: memory spaces (Supabase + a private GitHub repo) and self-learning. */
+@Composable fun StorageCard(act: MainActivity, setDiag: (String) -> Unit) {
+    var ghTok by remember { mutableStateOf(Store.tokens["gh_token"] ?: "") }
+    var ghRepo by remember { mutableStateOf(Store.tokens["gh_repo"] ?: "") }
+    G(t("مساحات الذاكرة والتعلّم", "Memory spaces & learning"), 17, true, Gold, Modifier.padding(top = 16.dp))
+    G(t("«🧠 الذكاء الموحد» في قائمة النماذج هو مساعدك الشخصي: يختار أفضل نموذج لكل طلب، ويعرف التطبيق كله، ويستخدم الأدوات والويب وملفاتك (بموافقتك)، ويتذكر. تُحفظ الذاكرة في Supabase، وتستطيع إضافة مساحة ثانية: مستودع GitHub خاص تملكه.", "“🧠 Unified AI” in the model list is your personal assistant: it picks the best model per request, knows the whole app, uses tools, the web and your files (with your approval), and remembers. Memory lives in Supabase, and you can add a second space: a private GitHub repo you own."), 12)
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        G(t("حفظ تلقائي للتجارب الناجحة (برمجة، تصميم، تفكير، أدوات)", "Auto-save successful experiences (code, design, reasoning, tools)"), 13, modifier = Modifier.weight(1f))
+        Switch(Store.autoLearn, { Store.autoLearn = it; Store.tokens["auto_learn"] = if (it) "1" else "0"; Store.save() }, colors = SwitchDefaults.colors(checkedTrackColor = Gold, checkedThumbColor = Color.Black))
+    }
+    F(t("رمز GitHub (صلاحية repo)", "GitHub token (repo scope)"), ghTok) { ghTok = it }
+    F(t("المستودع الخاص owner/name", "Private repo owner/name"), ghRepo) { ghRepo = it }
+    fun keep() { Store.tokens["gh_token"] = ghTok.trim(); Store.tokens["gh_repo"] = ghRepo.trim(); Store.save() }
+    Row {
+        TextButton({ keep(); Store.appScope.launch { setDiag(t("جارٍ الرفع…", "Uploading…")); setDiag(ghPush()) } }) { Text(t("رفع إلى GitHub", "Push to GitHub"), color = Gold) }
+        TextButton({ keep(); Store.appScope.launch { setDiag(t("جارٍ الاسترجاع…", "Restoring…")); setDiag(ghPull()) } }) { Text(t("استرجاع", "Restore"), color = Gold) }
+        TextButton({ keep(); Store.appScope.launch { setDiag(t("جارٍ المزامنة…", "Syncing…")); setDiag(sbSync() + "\n" + ghPush()) } }) { Text(t("مزامنة الكل", "Sync all"), color = Gold) }
+    }
+}
+
+/** Settings card: run RAPTOR's standalone (no-Docker) security scan on a path, with a mandatory confirmation. */
+@Composable fun RaptorCard(act: MainActivity, setDiag: (String) -> Unit) {
+    var path by remember { mutableStateOf(Store.tokens["raptor_path"] ?: "") }
+    G(t("RAPTOR (فحص أمني)", "RAPTOR (security scan)"), 17, true, Gold, Modifier.padding(top = 16.dp))
+    G(t("أداة فحص وتحليل أمني هجومي/دفاعي خارجية (MIT). تعمل هنا بوضعها المستقل بلا Docker وبلا Claude Code، داخل Ubuntu، وتستخدم نماذجك عبر FreeLLMAPI. ثقيلة وبطيئة على الهاتف، ولاستخدامها فقط على شيفرة تملكها أو مصرَّح لك باختبارها. كل تشغيل يحتاج موافقتك.", "External offensive/defensive security scanner (MIT). Runs here in its standalone mode, no Docker, no Claude Code, inside Ubuntu, using your models via FreeLLMAPI. Heavy and slow on a phone; only for code you own or are authorised to test. Every run needs your approval."), 12)
+    GBtn(t("تثبيت / تحديث", "Install / update"), Modifier.padding(top = 4.dp)) {
+        if (Store.recipes.none { it.name == "RAPTOR (standalone)" }) { Store.recipes.add(raptorRecipe()); Store.saveRecipes() }
+        Store.appScope.launch { setDiag(t("جارٍ التثبيت… قد يستغرق دقائق", "Installing… may take minutes")); setDiag(runRecipe(act, Store.recipes.first { it.name == "RAPTOR (standalone)" }, "install")) }
+    }
+    F(t("المسار داخل Termux (مثل ~/project)", "Path inside Termux (e.g. ~/project)"), path) { path = it; Store.tokens["raptor_path"] = it; Store.save() }
+    Row {
+        TextButton({ Store.appScope.launch { setDiag(t("جارٍ الفحص السريع…", "Quick scan…")); setDiag(runRaptor(act, "scan", path)) } }) { Text(t("فحص سريع (Semgrep)", "Quick scan (Semgrep)"), color = Gold) }
+        TextButton({ Store.appScope.launch { setDiag(t("جارٍ الفحص الكامل… قد يستغرق وقتاً طويلاً", "Full scan… may take a long time")); setDiag(runRaptor(act, "agentic", path)) } }) { Text(t("فحص كامل مع تحقق النماذج", "Full scan + LLM validation"), color = Gold) }
+    }
+}
+
+/** Settings card: the owner's todo list, and plugins (user-authored skills + slash commands, imported from GitHub). */
+@Composable fun TodosPluginsCard(act: MainActivity, setDiag: (String) -> Unit) {
+    var newTodo by remember { mutableStateOf("") }
+    var pluginRepo by remember { mutableStateOf("") }
+    var addPlugin by remember { mutableStateOf(false) }
+    var addSlash by remember { mutableStateOf(false) }
+    if (addPlugin) Ask(t("إضافة إضافة (مهارة)", "Add a plugin (skill)"),
+        listOf(t("الاسم", "Name") to "", t("الإصدار", "Version") to "1.0", t("المهارة: كيف يستخدم النموذج الأداة", "Skill: how the model should use the tool") to "", t("الأداة المرتبطة (اسم وصفة أو خادم MCP، اختياري)", "Linked tool (recipe or MCP server name, optional)") to ""),
+        { v -> addPlugin = false; if (v[0].isNotBlank()) savePlugin(Plug(v[0].trim(), v[1].trim().ifBlank { "1.0" }, v[2].trim(), v[3].trim())) }, { addPlugin = false })
+    if (addSlash) Ask(t("إضافة أمر /", "Add a / command"),
+        listOf(t("الاسم (بلا /)", "Name (without /)") to "", t("القالب ({text} = ما بعد الأمر)", "Template ({text} = what follows the command)") to ""),
+        { v -> addSlash = false; if (v[0].isNotBlank()) { Store.slashCmds[v[0].trim().removePrefix("/")] = v[1]; Store.saveRecipes() } }, { addSlash = false })
+
+    G(t("المهام", "Todos"), 17, true, Gold, Modifier.padding(top = 16.dp))
+    F(t("مهمة جديدة", "New task"), newTodo) { newTodo = it }
+    GBtn(t("إضافة", "Add"), Modifier.padding(top = 4.dp)) { if (newTodo.isNotBlank()) { addTodo(newTodo); newTodo = "" } }
+    todos().forEach { td ->
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text(if (td.done) "☑" else "☐", color = Gold, modifier = Modifier.clickable { toggleTodo(td.id) }.padding(end = 8.dp))
+            G(td.text, 14, color = if (td.done) Gold.copy(alpha = .5f) else Color.White, modifier = Modifier.weight(1f))
+            TextButton({ removeTodo(td.id) }) { Text("🗑", color = Gold) }
+        }
+    }
+
+    G(t("الإضافات وأوامر /", "Plugins & / commands"), 17, true, Gold, Modifier.padding(top = 16.dp))
+    G(t("الإضافة مهارة تعلّم النموذج كيف يستخدم أداة موجودة (وصفة أو خادم MCP). اكتب «/plu الاسم» في الدردشة لاستخدامها، أو عرّف أمر / خاصاً بك يستبدل نصاً جاهزاً. اكتب «/» وحدها لرؤية القائمة.", "A plugin is a skill that teaches the model to use an existing tool (recipe or MCP server). Type “/plu name” in chat to use it, or define your own / command that expands to ready-made text. Type “/” alone to see the list."), 12)
+    Row {
+        TextButton({ addPlugin = true }) { Text("+ " + t("إضافة", "Plugin"), color = Gold) }
+        TextButton({ addSlash = true }) { Text("+ /" + t("أمر", "command"), color = Gold) }
+        TextButton({ setDiag(slashHelp()) }) { Text(t("عرض القائمة", "Show list"), color = Gold) }
+    }
+    plugins().forEach { p -> G("🧩 /plu " + p.name + " (v" + p.version + ")" + (if (p.tool.isNotBlank()) " → " + p.tool else ""), 13) }
+    Store.slashCmds.keys.sorted().forEach { k -> G("/" + k, 13) }
+    F(t("مستودع GitHub للإضافات (owner/repo)", "GitHub plugin repository (owner/repo)"), pluginRepo) { pluginRepo = it }
+    GBtn(t("استيراد من المستودع", "Import from repo"), Modifier.padding(top = 4.dp)) {
+        Store.appScope.launch { setDiag(t("جارٍ الاستيراد…", "Importing…")); setDiag(importPluginRepo(pluginRepo)) }
+    }
+}
+
+/** Settings card: wireless ADB pair/connect (Android 11+), for your own devices only. */
+@Composable fun AdbCard(act: MainActivity, setDiag: (String) -> Unit) {
+    var pairAddr by remember { mutableStateOf("") }
+    var pairCode by remember { mutableStateOf("") }
+    var connAddr by remember { mutableStateOf("") }
+    G(t("ADB (تصحيح لاسلكي)", "ADB (wireless debugging)"), 17, true, Gold, Modifier.padding(top = 16.dp))
+    G(t("من إعدادات أندرويد ← خيارات المطور ← تصحيح الأخطاء اللاسلكي: افتح «إقران جهاز برمز QR أو رمز الإقران»، وستظهر عنواناً ورمزاً. استخدمهما هنا مرة واحدة، ثم استخدم عنوان الاتصال الظاهر أعلى تلك الشاشة في كل مرة.", "From Android Settings → Developer options → Wireless debugging: open “Pair device with pairing code”, which shows an address and a code. Use them here once, then use the connect address shown at the top of that screen each time."), 12)
+    GBtn(t("تثبيت أداة adb", "Install adb tool"), Modifier.padding(top = 4.dp)) { Store.appScope.launch { setDiag(runRecipe(act, Store.recipes.firstOrNull { it.name.startsWith("android-tools") } ?: adbRecipe().also { Store.recipes.add(it); Store.saveRecipes() }, "install")) } }
+    F(t("عنوان الإقران (IP:منفذ)", "Pairing address (IP:port)"), pairAddr) { pairAddr = it }
+    F(t("رمز الإقران", "Pairing code"), pairCode) { pairCode = it }
+    GBtn(t("إقران", "Pair"), Modifier.padding(top = 4.dp)) { Store.appScope.launch { setDiag(t("جارٍ الإقران…", "Pairing…")); setDiag(adbPair(act, pairAddr, pairCode)) } }
+    F(t("عنوان الاتصال (IP:منفذ)", "Connect address (IP:port)"), connAddr) { connAddr = it }
+    Row {
+        TextButton({ Store.appScope.launch { setDiag(adbConnect(act, connAddr)) } }) { Text(t("اتصال", "Connect"), color = Gold) }
+        TextButton({ Store.appScope.launch { setDiag(adbDevices(act)) } }) { Text(t("الأجهزة المتصلة", "Connected devices"), color = Gold) }
+    }
+}
+
+/** Settings card: Appearance — a separate section from general Settings, with accent color and text size (AntiGem-style split). */
+@Composable fun AppearanceCard() {
+    val scale = UiState.zoom
+    G(t("المظهر", "Appearance"), 17, true, Gold, Modifier.padding(top = 16.dp))
+    G(t("لون التمييز وحجم النص، منفصلان عن بقية الإعدادات.", "Accent color and text size, kept separate from the rest of Settings."), 12)
+    FlowRow3()
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        G(t("حجم النص: ", "Text size: ") + "%.0f%%".format(scale * 100), 14, modifier = Modifier.weight(1f))
+        TextButton({ UiState.zoom = (UiState.zoom - 0.1f).coerceAtLeast(0.8f) }) { Text("−", color = Gold) }
+        TextButton({ UiState.zoom = (UiState.zoom + 0.1f).coerceAtMost(1.6f) }) { Text("+", color = Gold) }
+    }
+}
+
+@OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
+@Composable private fun FlowRow3() {
+    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        ACCENTS.keys.forEach { name ->
+            val c = ACCENTS.getValue(name)
+            val on = Store.tokens["accent"] == name || (Store.tokens["accent"] == null && name == "gold")
+            Box(Modifier.size(34.dp).clip(CircleShape).background(c).border(if (on) 3.dp else 1.dp, if (on) Color.White else Color.Black, CircleShape)
+                .clickable { Store.tokens["accent"] = name; Store.save(); applyAccent(name) })
+        }
     }
 }
