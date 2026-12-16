@@ -82,7 +82,13 @@ class MainActivity : ComponentActivity() {
     private suspend fun discover() {
         runCatching { Store.dedupe() }
         runCatching { ensureFreeLlmApi(this@MainActivity) }
-        lifecycleScope.launch { runCatching { initSetup(this@MainActivity) } }
+        lifecycleScope.launch {
+            runCatching { initSetup(this@MainActivity) }
+            if (Store.autoSetupAll) {
+                runCatching { fetchTermuxTools(this@MainActivity) }
+                runCatching { startAllRecipes(this@MainActivity) }
+            }
+        }
         // Essential providers (FreeLLMAPI by default) are started through Termux right away; the rest start only when used.
         lifecycleScope.launch {
             for (p in Store.provs.toList().filter { Store.essential(it) }) {

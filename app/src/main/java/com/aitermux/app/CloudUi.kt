@@ -266,3 +266,26 @@ import kotlinx.coroutines.*
         }
     }
 }
+
+/** Lets the owner add/remove extra keys for one provider; all of them are tried automatically and rotated when one
+ * runs out of quota, is unpaid, or becomes invalid — the next working key is used without any extra steps. */
+@Composable fun KeysDialog(p: Prov, onClose: () -> Unit) {
+    var newKey by remember { mutableStateOf("") }
+    AlertDialog(onDismissRequest = onClose, containerColor = Sf,
+        title = { G(t("مفاتيح ", "Keys for ") + p.name, 17, true, Gold) },
+        text = {
+            Column {
+                G(t("أضف أكثر من مفتاح لهذا المزود. عند نفاذ صلاحية أحدها (أو رفضه) ينتقل التطبيق تلقائياً للمفتاح التالي دون أن تفعل شيئاً.", "Add more than one key for this provider. When one runs out (or is rejected), the app moves to the next one automatically — nothing for you to do."), 12)
+                KeyPool.all(p).forEachIndexed { ix, k ->
+                    val cool = KeyPool.isCool(p, k)
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        G((if (ix == 0) t("الأساسي: ", "Main: ") else t("إضافي: ", "Extra: ")) + k.take(6) + "…" + k.takeLast(4) + (if (cool) "  ⏳" else "  ✓"), 13, modifier = Modifier.weight(1f))
+                        if (ix > 0) TextButton({ KeyPool.remove(p, k) }) { Text("🗑", color = Gold) }
+                    }
+                }
+                F(t("مفتاح جديد", "New key"), newKey) { newKey = it }
+            }
+        },
+        confirmButton = { TextButton({ if (newKey.isNotBlank()) { KeyPool.add(p, newKey); newKey = "" } }) { Text(t("إضافة", "Add"), color = Gold) } },
+        dismissButton = { TextButton(onClose) { Text(t("إغلاق", "Close"), color = Gold) } })
+}

@@ -53,7 +53,12 @@ import org.json.JSONArray
 import org.json.JSONObject
 
 object UiState { var zoom by mutableFloatStateOf(1f); var previewHtml by mutableStateOf("") }
-val Gold = Color(0xFFD4AF37)
+val ACCENTS = linkedMapOf(
+    "gold" to Color(0xFFD4AF37), "emerald" to Color(0xFF2ECC71), "sapphire" to Color(0xFF4A90D9),
+    "ruby" to Color(0xFFE5484D), "amethyst" to Color(0xFFB084E0), "silver" to Color(0xFFC9CDD4)
+)
+var Gold by mutableStateOf(Color(0xFFD4AF37))
+fun applyAccent(name: String) { Gold = ACCENTS[name] ?: ACCENTS.getValue("gold") }
 val Sf = Color(0xFF151515)
 val Tx = Color(0xFFF3E2A9)
 
@@ -118,6 +123,7 @@ fun isVision(m: String) = Regex("llava|vision|vl\\b|-vl|gemma3|gpt-4o|gpt-4\\.1|
                     confirmButton = { TextButton({ copy(act, c) }) { Text(t("نسخ", "Copy"), color = Gold) } },
                     dismissButton = { TextButton({ java.io.File(act.filesDir, "crash.txt").delete(); crash = null }) { Text(t("إغلاق", "Close"), color = Gold) } })
             }
+            LaunchedEffect(Unit) { applyAccent(Store.tokens["accent"] ?: "gold") }
             if (Store.askSetup) SetupDialog(act)
             Store.confirm?.let { c ->
                 AlertDialog(onDismissRequest = { c.second.complete(false) }, containerColor = Sf,
@@ -143,6 +149,7 @@ fun isVision(m: String) = Regex("llava|vision|vl\\b|-vl|gemma3|gpt-4o|gpt-4\\.1|
                     "primary" -> PrimaryScreen { screen = "chat" }
                     "code" -> CodeScreen(act) { screen = "chat" }
                     "agent" -> AgentScreen(act) { screen = "chat" }
+                    "talk" -> TalkScreen(act) { screen = "chat" }
                     "preview" -> PreviewScreen(UiState.previewHtml) { screen = "chat" }
                     "lib" -> Library(act, { webUrl = it; screen = "web" }) { screen = "chat" }
                     "web" -> WebScreen(webUrl) { screen = "lib" }
@@ -202,6 +209,8 @@ fun isVision(m: String) = Regex("llava|vision|vl\\b|-vl|gemma3|gpt-4o|gpt-4\\.1|
     }
     val pickImages = rememberLauncherForActivityResult(ActivityResultContracts.PickMultipleVisualMedia(12)) { us -> addUris(us) }
     val pickFiles = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { us -> addUris(us) }
+    var camUri by remember { mutableStateOf<Uri?>(null) }
+    val camShot = rememberLauncherForActivityResult(ActivityResultContracts.TakePicture()) { ok -> if (ok) camUri?.let { addUris(listOf(it)) } }
     val stt = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { r ->
         r.data?.getStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS)?.firstOrNull()?.let { input = (input + " " + it).trim(); if (Store.voiceChat) pendingSend = true }
     }
@@ -236,7 +245,9 @@ fun isVision(m: String) = Regex("llava|vision|vl\\b|-vl|gemma3|gpt-4o|gpt-4\\.1|
     }
 
     fun send() {
-        val text = input.trim()
+        var text = input.trim()
+        val (expanded, injected) = expandSlash(text)
+        text = expanded
         if ((text.isEmpty() && atts.isEmpty()) || busy) return
         val e = cur
         if (!usePrimary && !useAuto && e == null) { Toast.makeText(act, t("أضف مزوداً أولاً من الترس ← الإضافة", "Add a provider first (gear → Add)"), Toast.LENGTH_LONG).show(); return }
@@ -258,7 +269,10 @@ fun isVision(m: String) = Regex("llava|vision|vl\\b|-vl|gemma3|gpt-4o|gpt-4\\.1|
         val label = body + if (imgs.isNotEmpty()) "\n[🖼 ×${imgs.size}]" else ""
         val h = chat.msgs + Msg("user", label)
         val clean = h.filterNot { it.off || (it.role == "assistant" && it.text.startsWith("⚠")) }
-        val base = if (chat.title.startsWith("🤖")) listOf(Msg("system", assistantPrompt())) + clean.filter { it.role != "system" } else clean
+        val withPlugin = if (injected.isBlank()) clean else clean.dropLast(1) + clean.last().copy(text = injected + "
+
+" + clean.last().text)
+        val base = if (chat.title.startsWith("🤖") || useAuto) listOf(Msg("system", assistantPrompt())) + withPlugin.filter { it.role != "system" } else withPlugin
         val hCall0 = if (Store.design) base.dropLast(1) + Msg("user", DESIGN_PREFIX + label) else base
         val mem = if (useAuto || chat.title.startsWith("🤖")) Memory.recall(label) else emptyList()
         val hCall = if (mem.isEmpty()) hCall0 else hCall0.dropLast(1) + hCall0.last().copy(text = "[" + t("ملاحظات من ذاكرتي", "Notes from my memory") + "]\n" + mem.joinToString("\n---\n") + "\n\n[" + t("الطلب", "Request") + "]\n" + hCall0.last().text)
@@ -281,7 +295,7 @@ fun isVision(m: String) = Regex("llava|vision|vl\\b|-vl|gemma3|gpt-4o|gpt-4\\.1|
             val callModel: suspend (List<Msg>) -> Result<String> = { msgs ->
                 if (useAuto) autoCall(act, msgs, imgs2, taskK) else if (usePrimary) primaryCall(act, msgs, imgs2) else callRoute(act, e!!.p, e.m, msgs, imgs2)
             }
-            val toolsOn = Store.toolsOn || chat.title.startsWith("🤖")
+            val toolsOn = Store.toolsOn || chat.title.startsWith("🤖") || useAuto
             val r: Result<String> = if (toolsOn && imgs2.isEmpty()) toolLoop(act, hCall2, callModel) else callModel(hCall2)
             if (!usePrimary && !useAuto && e != null) Health.record(e.p, e.m, r)
             val reply = r.getOrElse { val m = it.message ?: it.toString(); val loc = e != null && !usePrimary && !useAuto && ("127.0.0.1" in e.p.url || "localhost" in e.p.url || e.p.url.startsWith("termux:")); "⚠ \u2066" + (if (e != null && !usePrimary && !useAuto) "[" + e.p.name + "] " else "") + m + "\u2069" + (if (m.contains("timeout", true) || m.contains("timed out", true)) "\n" + (if (loc) t("الخادم المحلي لا يرد: غالباً أندرويد جمّد Termux أو أنهى عمليته. اترك Termux مفتوحاً، وفعّل Wake lock، واستثنه من توفير البطارية.", "Local server not responding: Android probably froze or killed Termux. Keep Termux open, enable Wake lock, exempt it from battery saving.") else t("المزود لم يرد في الوقت المحدد (دقيقتان). النموذج بطيء أو مشغول أو الشبكة ضعيفة: جرّب نموذجاً أسرع (flash أو mini) أو أعد المحاولة.", "The provider did not answer in time (2 min). The model is slow or busy, or the network is weak: try a faster model (flash/mini) or retry.")) else "") + (if (m.contains("unsupported", true)) "\n" + t("هذا النموذج لا يدعم الدردشة النصية (قد يكون نموذج صور أو فيديو أو صوت). اختر نموذج نص من القائمة.", "This model does not support text chat (it may be an image, video or audio model). Pick a text model.") else "") + (if (m.contains("HTTP 5") || m.contains("invalid character")) "\n" + t("هذا عطل من جهة المزود وليس من التطبيق (غالباً مؤقت). جرّب نموذجاً آخر أو أعد المحاولة لاحقاً.", "This is a provider-side failure, not the app (usually temporary). Try another model or retry later.") else "") }
@@ -289,6 +303,7 @@ fun isVision(m: String) = Regex("llava|vision|vl\\b|-vl|gemma3|gpt-4o|gpt-4\\.1|
             val upd = base.copy(msgs = base.msgs + Msg("assistant", reply), ts = System.currentTimeMillis())
             if (Store.current.id == chatId) Store.current = upd
             Store.upsert(upd); Store.busy = false
+            if (useAuto && r.isSuccess && Store.autoLearn) Memory.autoLearn(text, reply, taskK)
             if (Store.speak && r.isSuccess) act.say(reply)
             if (!Store.visible) Notif.ready(act.applicationContext, reply)
         }
@@ -305,7 +320,7 @@ fun isVision(m: String) = Regex("llava|vision|vl\\b|-vl|gemma3|gpt-4o|gpt-4\\.1|
         Row(Modifier.fillMaxWidth().padding(6.dp), verticalAlignment = Alignment.CenterVertically) {
             Box(Modifier.weight(1f)) {
                 OutlinedButton({ menu = true }, border = BorderStroke(1.dp, Gold)) {
-                    val txt = if (useAuto) "🧠 " + t("تلقائي", "Auto") else if (usePrimary) "⭐ " + Store.primary else cur?.let { e ->
+                    val txt = if (useAuto) "🧠 " + t("الموحد", "Unified") else if (usePrimary) "⭐ " + Store.primary else cur?.let { e ->
                         val same = entries.filter { it.m == e.m }
                         (if (e.key == Store.star) "★ " else "") + (if (e.old) "⌛ " else "") + (if (e.p.kind == "termux") "T " else "") + short(e.m) + (if (same.size > 1) " (${same.indexOf(e) + 1})" else "") + (if (isVision(e.m)) " 👁" else "")
                     } ?: t("اختر نموذجاً", "Select model")
@@ -319,11 +334,12 @@ fun isVision(m: String) = Regex("llava|vision|vl\\b|-vl|gemma3|gpt-4o|gpt-4\\.1|
             }) { Icon(Icons.Default.SmartToy, null, tint = Gold) }
             IconButton({ Store.design = !Store.design; Toast.makeText(act, if (Store.design) t("وضع التصميم: تشغيل — اطلب صفحة أو تطبيقاً", "Design mode ON — ask for a page or app") else t("وضع التصميم: إيقاف", "Design mode OFF"), Toast.LENGTH_SHORT).show() }) { Icon(Icons.Default.Palette, null, tint = if (Store.design) Color.White else Gold) }
             IconButton({ Store.speak = !Store.speak; Store.save(); if (!Store.speak) act.stopSpeaking() }) { Icon(if (Store.speak) Icons.Default.VolumeUp else Icons.Default.VolumeOff, null, tint = if (Store.speak) Color.White else Gold) }
+            IconButton({ go("talk") }) { Icon(Icons.Default.Mic, null, tint = Gold) }
             IconButton({ hist = true }) { Icon(Icons.Default.History, null, tint = Gold) }
             Box {
                 IconButton({ gear = true }) { Icon(Icons.Default.Settings, null, tint = Gold) }
                 DropdownMenu(gear, { gear = false }, containerColor = Sf) {
-                    listOf("primary" to t("النموذج الأساسي", "Primary model"), "code" to t("تعديل الأكواد", "Code editor"), "agent" to t("المتحكم الصوتي", "Voice controller"), "lib" to t("مكتبتي", "My library"), "add" to t("الإضافة", "Add"), "lang" to t("اللغة", "Language"), "set" to t("الإعدادات", "Settings")).forEach { (k, l) ->
+                    listOf("primary" to t("النموذج الأساسي", "Primary model"), "code" to t("تعديل الأكواد", "Code editor"), "agent" to t("المتحكم الصوتي", "Voice controller"), "talk" to t("محادثة صوتية", "Voice conversation"), "lib" to t("مكتبتي", "My library"), "add" to t("الإضافة", "Add"), "lang" to t("اللغة", "Language"), "set" to t("الإعدادات", "Settings")).forEach { (k, l) ->
                         DropdownMenuItem(text = { G(l) }, onClick = { gear = false; go(k) })
                     }
                 }
@@ -379,6 +395,12 @@ fun isVision(m: String) = Regex("llava|vision|vl\\b|-vl|gemma3|gpt-4o|gpt-4\\.1|
                         onClick = { attachMenu = false; pickImages.launch(androidx.activity.result.PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) })
                     DropdownMenuItem(text = { G("📎 " + t("ملفات (اختيار متعدد)", "Files (multi-select)"), 14) },
                         onClick = { attachMenu = false; pickFiles.launch(arrayOf("*/*")) })
+                    DropdownMenuItem(text = { G("📷 " + t("التقاط بالكاميرا", "Take a photo"), 14) }, onClick = {
+                        attachMenu = false
+                        val f = java.io.File(act.cacheDir, "cam_" + System.currentTimeMillis() + ".jpg")
+                        val u = androidx.core.content.FileProvider.getUriForFile(act, act.packageName + ".fp", f)
+                        camUri = u; camShot.launch(u)
+                    })
                     if (atts.isNotEmpty()) DropdownMenuItem(text = { G("🗑 " + t("مسح كل المرفقات", "Clear all attachments") + " (" + atts.size + ")", 14) },
                         onClick = { attachMenu = false; atts.clear() })
                 }
@@ -404,7 +426,7 @@ fun isVision(m: String) = Regex("llava|vision|vl\\b|-vl|gemma3|gpt-4o|gpt-4\\.1|
                 F(t("بحث", "Search"), q) { q = it }
                 LazyColumn(Modifier.heightIn(max = 420.dp)) {
                     if (q.isBlank()) item {
-                        TextButton({ selKey = "AUTO"; menu = false }) { G("🧠 " + t("تلقائي: أفضل نموذج لكل طلب", "Auto: best model per request"), 14, true, Gold) }
+                        TextButton({ selKey = "AUTO"; menu = false }) { G("🧠 " + t("الذكاء الموحد: مساعدك الشخصي (أفضل نموذج + أدوات + ذاكرة)", "Unified AI: your personal assistant (best model + tools + memory)"), 14, true, Gold) }
                     }
                     if (Store.primary.isNotBlank() && q.isBlank()) item {
                         TextButton({ selKey = "PRIMARY"; menu = false }) { G("⭐ " + t("الأساسي: ", "Primary: ") + Store.primary + " (" + routesFor(Store.primary).count { enabledRoute(it) } + ")", 14, true, Gold) }
@@ -465,6 +487,7 @@ fun isVision(m: String) = Regex("llava|vision|vl\\b|-vl|gemma3|gpt-4o|gpt-4\\.1|
 @Composable fun Library(act: MainActivity, openWeb: (String) -> Unit, back: () -> Unit) {
     val scope = rememberCoroutineScope()
     var editP by remember { mutableStateOf<Prov?>(null) }
+    keysP?.let { KeysDialog(it) { keysP = null } }
     var editT by remember { mutableStateOf<Tool?>(null) }
     var delP by remember { mutableStateOf<Prov?>(null) }
     var delT by remember { mutableStateOf<Tool?>(null) }
@@ -472,6 +495,7 @@ fun isVision(m: String) = Regex("llava|vision|vl\\b|-vl|gemma3|gpt-4o|gpt-4\\.1|
     var addP by remember { mutableStateOf(false) }
     var addT by remember { mutableStateOf(false) }
     var delTermuxTools by remember { mutableStateOf(false) }
+    var keysP by remember { mutableStateOf<Prov?>(null) }
     val imp = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { u ->
         if (u != null) scope.launch {
             val txt = withContext(Dispatchers.IO) { runCatching { act.contentResolver.openInputStream(u)!!.use { String(it.readBytes()) } }.getOrDefault("") }
@@ -501,12 +525,15 @@ fun isVision(m: String) = Regex("llava|vision|vl\\b|-vl|gemma3|gpt-4o|gpt-4\\.1|
                 Column(Modifier.fillMaxWidth().border(1.dp, Gold.copy(alpha = .5f), RoundedCornerShape(10.dp)).padding(8.dp)) {
                     Column {
                         G(p.name + (if (p.kind == "termux") "  [T]" else "") + (if (Store.essential(p)) "  ⚡" else ""), 16, true)
-                        G(p.url, 13); G("🔑 " + p.key, 13); G(t("النماذج: ", "Models: ") + p.models.size + (if (p.old.isNotEmpty()) " (+${p.old.size} ⌛)" else ""), 12, color = Gold)
+                        G(p.url, 13); G("🔑 " + p.key + (KeyPool.all(p).size.let { if (it > 1) "  (+${it - 1} " + t("مفتاح إضافي", "extra key") + (if (it > 2) "s" else "") + ")" else "" }), 13)
+                        G(t("النماذج: ", "Models: ") + p.models.size + (if (p.old.isNotEmpty()) " (+${p.old.size} ⌛)" else ""), 12, color = Gold)
                         if (p.start.isNotBlank()) G("▶ " + p.start, 12)
                     }
                     Row {
                         IconButton({ copy(act, "${p.name}\n${p.url}\n${p.key}") }) { Icon(Icons.Default.ContentCopy, null, tint = Gold) }
                         IconButton({ editP = p }) { Icon(Icons.Default.Edit, null, tint = Gold) }
+                        if (p.kind != "termux" && p.kind != "claudecode" && p.kind != "opencode" && p.kind != "kilo" && p.kind != "dify")
+                            IconButton({ keysP = p }) { Icon(Icons.Default.VpnKey, null, tint = Gold) }
                         IconButton({ scope.launch {
                             val ms = if (p.kind == "opencode") opencodeModels(act) else withContext(Dispatchers.IO) { runCatching { Api.ensure(act, p); Api.models(p) }.getOrNull() }
                             if (ms != null) { val i = Store.provs.indexOfFirst { it.id == p.id }; if (i >= 0) Store.provs[i] = Store.merge(p, ms); Store.save() }
@@ -780,6 +807,11 @@ fun isVision(m: String) = Regex("llava|vision|vl\\b|-vl|gemma3|gpt-4o|gpt-4\\.1|
             CloudCards(act) { diag = it }
             RouterCard()
             ToolsCard(act) { diag = it }
+            RaptorCard(act) { diag = it }
+            StorageCard(act) { diag = it }
+            TodosPluginsCard(act) { diag = it }
+            AdbCard(act) { diag = it }
+            AppearanceCard()
             SetupCards(act) { diag = it }
             G(t("الوضع الموحد (المنفذ 3001)", "Unified mode (port 3001)"), 17, true, Gold, Modifier.padding(top = 16.dp))
             G(t("يعمل FreeLLMAPI وحده تلقائياً عند فتح التطبيق. أضف Ollama وOmniRoute وأي أداة كـ«نقطة نهاية OpenAI مخصصة» في لوحته، فتظهر كلها عبر 3001 ولا يعمل في Termux غير خادم واحد. ويُشغَّل Ollama تلقائياً فقط عند استخدام أحد نماذجه.", "Only FreeLLMAPI starts automatically. Add Ollama, OmniRoute and any tool as a custom OpenAI-compatible endpoint in its dashboard, so everything appears through 3001 and only one server runs in Termux. Ollama starts only when one of its models is used."), 13)
@@ -860,6 +892,8 @@ fun assistantPrompt(): String = buildString {
     if (Store.tools.isNotEmpty()) append("أدوات: ${Store.tools.joinToString("، ") { it.name }}\n")
     val errs = Store.chats.flatMap { it.msgs }.filter { it.role == "assistant" && it.text.startsWith("⚠") }.takeLast(4)
     if (errs.isNotEmpty()) append("آخر الأخطاء: " + errs.joinToString(" || ") { it.text.take(160).replace("\n", " ") } + "\n")
+    if (Store.todos.isNotEmpty()) append(t("مهامي: ", "My todos: ") + "\n" + todosForPrompt() + "\n")
+    if (Store.plugins.isNotEmpty()) append(t("إضافاتي: ", "My plugins: ") + plugins().joinToString("، ") { it.name + " v" + it.version } + "\n")
     append("حدود الجيل لكل عائلة: " + Store.famMin.entries.joinToString("، ") { it.key + "=" + it.value.ifBlank { "تلقائي" } } + "\n")
 }
 
@@ -1214,15 +1248,40 @@ suspend fun callRoute(act: MainActivity, p: Prov, m: String, h: List<Msg>, imgs:
             }
         }
     }
-    return withContext(Dispatchers.IO) {
-        runCatching {
-            Api.ensure(act, p)
-            try { Api.chat(p, m, h, imgs) } catch (x: java.io.IOException) {
-                val msg = (x.message ?: "").lowercase()
-                if (!(msg.contains("abort") || msg.contains("reset") || msg.contains("unexpected end") || msg.contains("closed"))) throw x
-                Thread.sleep(2500); Api.ensure(act, p); Api.chat(p, m, h, imgs)
+    val keys = KeyPool.order(p)
+    if (keys.size <= 1) {
+        return withContext(Dispatchers.IO) {
+            runCatching {
+                Api.ensure(act, p)
+                try { Api.chat(p, m, h, imgs) } catch (x: java.io.IOException) {
+                    val msg = (x.message ?: "").lowercase()
+                    if (!(msg.contains("abort") || msg.contains("reset") || msg.contains("unexpected end") || msg.contains("closed"))) throw x
+                    Thread.sleep(2500); Api.ensure(act, p); Api.chat(p, m, h, imgs)
+                }
             }
         }
+    }
+    // Multiple keys saved for this provider: rotate past any that are out of quota / unpaid / invalid.
+    return withContext(Dispatchers.IO) {
+        var lastErr: Throwable? = null
+        for (key in keys) {
+            val pk = p.copy(key = key)
+            val r = runCatching {
+                Api.ensure(act, pk)
+                try { Api.chat(pk, m, h, imgs) } catch (x: java.io.IOException) {
+                    val msg = (x.message ?: "").lowercase()
+                    if (!(msg.contains("abort") || msg.contains("reset") || msg.contains("unexpected end") || msg.contains("closed"))) throw x
+                    Thread.sleep(2500); Api.ensure(act, pk); Api.chat(pk, m, h, imgs)
+                }
+            }
+            if (r.isSuccess) { KeyPool.markGood(p, key); KeyPool.advance(p); return@withContext r }
+            val msg = r.exceptionOrNull()?.message ?: ""
+            KeyPool.markBad(p, key, msg)
+            if (Health.kindOf(msg) !in setOf("purchase", "quota", "key")) return@withContext r
+            lastErr = r.exceptionOrNull()
+        }
+        KeyPool.advance(p)
+        Result.failure(lastErr ?: Exception(t("فشلت كل مفاتيح هذا المزود", "All keys for this provider failed")))
     }
 }
 

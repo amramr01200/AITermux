@@ -50,6 +50,7 @@ object Store {
     var setupAsked by mutableStateOf(false)
     var askSetup by mutableStateOf(false)
     var setupRunning by mutableStateOf(false)
+    var autoSetupAll by mutableStateOf(true)
     val recipes = mutableStateListOf<Recipe>()
     val cmdLog = mutableStateListOf<String>()
     /** "risky" = ask only before dangerous commands, "all" = ask before every command, "auto" = never ask (still logged). */
@@ -57,7 +58,11 @@ object Store {
     val taskStats = mutableStateMapOf<String, String>()
     val notes = mutableStateListOf<String>()
     val mcpServers = mutableStateListOf<String>()
+    val plugins = mutableStateListOf<String>()
+    val slashCmds = mutableStateMapOf<String, String>()
+    val todos = mutableStateListOf<String>()
     var toolsOn by mutableStateOf(false)
+    var autoLearn by mutableStateOf(true)
     var inventory by mutableStateOf("")
     var speaking by mutableStateOf(false)
     var voiceChat by mutableStateOf(false)
@@ -74,8 +79,8 @@ object Store {
     fun saveRecipes() {
         val a = JSONArray()
         for (r in recipes) a.put(JSONObject().put("id", r.id).put("name", r.name).put("install", r.install).put("start", r.start).put("port", r.port).put("check", r.check).put("notes", r.notes))
-        val s = JSONObject().put("autonomy", autonomy).put("recipes", a).put("log", JSONArray(cmdLog.toList()))
-            .put("tasks", JSONObject(taskStats.toMap())).put("notes", JSONArray(notes.toList())).put("mcp", JSONArray(mcpServers.toList())).put("inv", inventory).put("autoOn", autoOn).put("freeOnly", routerFreeOnly).toString(2)
+        val s = JSONObject().put("autoAll", autoSetupAll).put("autonomy", autonomy).put("recipes", a).put("log", JSONArray(cmdLog.toList()))
+            .put("tasks", JSONObject(taskStats.toMap())).put("notes", JSONArray(notes.toList())).put("mcp", JSONArray(mcpServers.toList())).put("plugins", JSONArray(plugins.toList())).put("slash", JSONObject(slashCmds.toMap())).put("todos", JSONArray(todos.toList())).put("inv", inventory).put("autoOn", autoOn).put("freeOnly", routerFreeOnly).toString(2)
         io.execute { runCatching { recipesFile().writeText(s) } }
     }
 
@@ -85,9 +90,13 @@ object Store {
             if (file.exists()) {
                 val o = JSONObject(file.readText())
                 autonomy = o.optString("autonomy", "risky")
+                autoSetupAll = o.optBoolean("autoAll", true)
                 autoOn = o.optBoolean("autoOn"); routerFreeOnly = o.optBoolean("freeOnly", true)
                 inventory = o.optString("inv")
                 o.optJSONArray("mcp")?.let { a -> for (i in 0 until a.length()) mcpServers.add(a.getString(i)) }
+                o.optJSONArray("plugins")?.let { a -> for (i in 0 until a.length()) plugins.add(a.getString(i)) }
+                o.optJSONObject("slash")?.let { m -> for (k in m.keys()) slashCmds[k] = m.getString(k) }
+                o.optJSONArray("todos")?.let { a -> for (i in 0 until a.length()) todos.add(a.getString(i)) }
                 o.optJSONArray("notes")?.let { a -> for (i in 0 until a.length()) notes.add(a.getString(i)) }
                 o.optJSONObject("tasks")?.let { m -> for (k in m.keys()) taskStats[k] = m.getString(k) }
                 o.optJSONArray("recipes")?.let { a -> for (i in 0 until a.length()) { val r = a.getJSONObject(i); recipes.add(Recipe(r.optString("id", uid()), r.optString("name"), r.optString("install"), r.optString("start"), r.optInt("port"), r.optString("check"), r.optString("notes"))) } }
@@ -145,6 +154,10 @@ object Store {
     fun essential(p: Prov) = p.id in autoIds || ((":3001" in p.url || ":20128" in p.url || ":11434" in p.url) && p.id !in autoOff)
     @Volatile var visible = true
     val okAt = mutableStateMapOf<String, Long>()
+    /** Extra API keys per provider (beyond Prov.key), rotated automatically when one hits a quota/payment/invalid-key error. */
+    val extraKeys = mutableStateMapOf<String, MutableList<String>>()
+    val keyCooldown = mutableStateMapOf<String, Long>()
+    var keyTurn = mutableStateMapOf<String, Int>()
     val bad = mutableStateMapOf<String, String>()
     val provState = mutableStateMapOf<String, String>()
     var job: Job? = null
@@ -172,6 +185,7 @@ object Store {
         loadRecipes()
         screenLocalOnly = tokens["screen_local"] == "1"
         toolsOn = tokens["tools_on"] == "1"
+        autoLearn = tokens["auto_learn"] != "0"
     }
 
     private fun provJson(p: Prov) = JSONObject().put("id", p.id).put("name", p.name).put("url", p.url)
@@ -191,6 +205,8 @@ object Store {
         o.put("autoIds", JSONArray(autoIds.toList())).put("autoOff", JSONArray(autoOff.toList()))
         o.put("hideOld", hideOld).put("famMin", JSONObject(famMin.toMap()))
         o.put("okAt", JSONObject(okAt.toMap())).put("bad", JSONObject(bad.toMap())).put("provState", JSONObject(provState.toMap()))
+        val ek = JSONObject(); for ((k, v) in extraKeys) ek.put(k, JSONArray(v))
+        o.put("extraKeys", ek).put("keyCooldown", JSONObject(keyCooldown.toMap())).put("keyTurn", JSONObject(keyTurn.toMap()))
         o.put("routeOff", JSONArray(routeOff.toList())).put("routeForce", JSONArray(routeForce.toList()))
         o.put("routePri", JSONObject(routePri.toMap())).put("routeOk", JSONObject(routeOk.toMap())).put("routeFail", JSONObject(routeFail.toMap()))
         o.put("tokens", JSONObject(tokens.toMap())).put("clientIds", JSONObject(clientIds.toMap()))
@@ -236,6 +252,9 @@ object Store {
             o.optJSONArray("autoIds")?.let { a -> for (i in 0 until a.length()) autoIds.add(a.getString(i)) }
             o.optJSONArray("autoOff")?.let { a -> for (i in 0 until a.length()) autoOff.add(a.getString(i)) }
             o.optJSONObject("okAt")?.let { m -> for (k in m.keys()) okAt[k] = m.getLong(k) }
+            o.optJSONObject("extraKeys")?.let { m -> for (k in m.keys()) { val a = m.getJSONArray(k); extraKeys[k] = (0 until a.length()).map { i -> a.getString(i) }.toMutableList() } }
+            o.optJSONObject("keyCooldown")?.let { m -> for (k in m.keys()) keyCooldown[k] = m.getLong(k) }
+            o.optJSONObject("keyTurn")?.let { m -> for (k in m.keys()) keyTurn[k] = m.getInt(k) }
             o.optJSONObject("bad")?.let { m -> for (k in m.keys()) bad[k] = m.getString(k) }
             o.optJSONObject("provState")?.let { m -> for (k in m.keys()) provState[k] = m.getString(k) }
             o.optJSONArray("routeOff")?.let { a -> for (i in 0 until a.length()) routeOff.add(a.getString(i)) }

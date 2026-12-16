@@ -41,6 +41,7 @@ suspend fun runRecipe(act: MainActivity, r: Recipe, what: String): String {
     val inUbuntu = cmd.startsWith("ubuntu:")
     if (inUbuntu) cmd = cmd.removePrefix("ubuntu:").trim()
     if (what == "start") {
+        if (r.port > 0 && withContext(Dispatchers.IO) { Api.aliveUrl("http://127.0.0.1:${r.port}") }) return "✓ ${r.name} :${r.port} (" + t("يعمل بالفعل", "already running") + ")"
         val x = Termux.execWait(act, detached(cmd), 30000)
         if (x == null) { logCmd(cmd, -1, "no reply"); return "✗ " + t("لا رد من Termux", "No reply from Termux") }
         if (r.port > 0) {

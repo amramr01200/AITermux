@@ -29,6 +29,17 @@ import kotlinx.coroutines.*
         }, { addItem = false })
 
     G(t("تجهيز Termux (الحزم والأدوات)", "Termux setup (packages & tools)"), 17, true, Gold, Modifier.padding(top = 16.dp))
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        G(t("تلقائي بالكامل: تثبيت وجلب وتشغيل كل شيء عند فتح التطبيق", "Fully automatic: install, fetch and start everything on app launch"), 13, modifier = Modifier.weight(1f))
+        Switch(Store.autoSetupAll, { Store.autoSetupAll = it; Store.saveSetup() }, colors = SwitchDefaults.colors(checkedTrackColor = Gold, checkedThumbColor = Color.Black))
+    }
+    GBtn(t("نفّذ الآن (تثبيت + جلب + تشغيل)", "Run now (install + fetch + start)"), Modifier.padding(top = 4.dp)) {
+        Store.appScope.launch {
+            setDiag(t("جارٍ التنفيذ الكامل…", "Running the full pipeline…"))
+            runSetup(act, "missing"); installBugHunter(act); fetchTermuxTools(act); startAllRecipes(act)
+            setDiag(t("اكتمل. راجع حالة المزودين والوصفات.", "Done. Check providers status and recipes."))
+        }
+    }
     val okN = Store.setup.values.count { it.startsWith("ok") }
     val failN = Store.setup.values.count { it.startsWith("fail") }
     G("✓ $okN · ✗ $failN · " + t("من", "of") + " " + (SETUP_ITEMS.size + Store.setupCustom.size), 14, color = Gold)
@@ -41,6 +52,22 @@ import kotlinx.coroutines.*
     Store.setup.entries.filter { it.value.startsWith("fail") }.forEach { e -> G("✗ " + e.key + ": " + e.value.substringAfter('|').take(120), 12) }
 
     val bh = Store.bundles["bughunter"]?.split('|', limit = 3)
+    var ocJson by remember { mutableStateOf("") }
+    G("OpenCode: " + t("إضافة مزود بصيغة JSON", "add a provider by JSON"), 16, true, Gold, Modifier.padding(top = 12.dp))
+    G(t("الصق كتلة المزود كما تُنشَر في وثائق أي أداة متوافقة مع OpenCode (NPM provider)، وضع مفتاحك الفعلي الجديد في apiKey. يُدمَج مع إعدادات OpenCode الحالية دون حذف أي مزود آخر.", "Paste the provider block from any OpenCode-compatible tool's docs, with your own fresh apiKey. It is merged into OpenCode's existing config without removing any other provider."), 12)
+    GBtn(t("قالب Jarvis AI (بلا مفتاح)", "Jarvis AI template (no key)"), Modifier.padding(top = 4.dp)) { ocJson = JARVIS_TEMPLATE }
+    F(t("JSON المزود", "Provider JSON"), ocJson) { ocJson = it }
+    GBtn(t("دمج مع إعدادات OpenCode", "Merge into OpenCode config"), Modifier.padding(top = 4.dp)) {
+        Store.appScope.launch { setDiag(t("جارٍ الدمج…", "Merging…")); setDiag(opencodeAddProviderJson(act, ocJson)) }
+    }
+    var ocId by remember { mutableStateOf("jarvis") }
+    var ocKey2 by remember { mutableStateOf("") }
+    G(t("مفتاح إضافي لنفس المزود (تبديل تلقائي عند نفاذ أحدهما):", "Another key for the same provider (auto-switch when one runs out):"), 12, modifier = Modifier.padding(top = 8.dp))
+    F(t("معرّف المزود (مثل jarvis)", "Provider id (e.g. jarvis)"), ocId) { ocId = it }
+    F(t("المفتاح الإضافي الجديد", "New extra key"), ocKey2) { ocKey2 = it }
+    GBtn(t("إضافة كمفتاح إضافي تلقائي", "Add as an automatic extra key"), Modifier.padding(top = 4.dp)) {
+        Store.appScope.launch { setDiag(t("جارٍ الإضافة…", "Adding…")); setDiag(opencodeAddExtraKey(act, ocId.trim(), ocKey2.trim())); ocKey2 = "" }
+    }
     G("Claude-BugHunter", 16, true, Gold, Modifier.padding(top = 12.dp))
     G(when {
         bh == null -> t("◌ لم تُثبَّت بعد", "◌ Not installed yet")

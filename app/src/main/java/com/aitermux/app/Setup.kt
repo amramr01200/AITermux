@@ -124,7 +124,18 @@ suspend fun initSetup(act: MainActivity) {
     when (lines.firstOrNull()?.trim()) {
         "DONE" -> applyTsv(lines.drop(1))
         "RUN" -> { applyTsv(lines.drop(1)); pollSetup(act, 1800) }
-        else -> if (!Store.setupAsked) Store.askSetup = true
+        else -> {
+            if (Store.autoSetupAll) { Store.setupAsked = true; Store.saveSetup(); runSetup(act, "missing"); installBugHunter(act) }
+            else if (!Store.setupAsked) Store.askSetup = true
+        }
+    }
+}
+
+/** Starts every saved recipe that has a start command and is not already answering on its port. Runs quietly, logged. */
+suspend fun startAllRecipes(act: MainActivity) {
+    for (r in Store.recipes.toList()) {
+        if (r.start.isBlank()) continue
+        runCatching { runRecipe(act, r, "start") }
     }
 }
 
