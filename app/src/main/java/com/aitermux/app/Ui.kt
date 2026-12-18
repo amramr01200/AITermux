@@ -269,9 +269,7 @@ fun isVision(m: String) = Regex("llava|vision|vl\\b|-vl|gemma3|gpt-4o|gpt-4\\.1|
         val label = body + if (imgs.isNotEmpty()) "\n[🖼 ×${imgs.size}]" else ""
         val h = chat.msgs + Msg("user", label)
         val clean = h.filterNot { it.off || (it.role == "assistant" && it.text.startsWith("⚠")) }
-        val withPlugin = if (injected.isBlank()) clean else clean.dropLast(1) + clean.last().copy(text = injected + "
-
-" + clean.last().text)
+        val withPlugin = if (injected.isBlank()) clean else clean.dropLast(1) + clean.last().copy(text = injected + "\n\n" + clean.last().text)
         val base = if (chat.title.startsWith("🤖") || useAuto) listOf(Msg("system", assistantPrompt())) + withPlugin.filter { it.role != "system" } else withPlugin
         val hCall0 = if (Store.design) base.dropLast(1) + Msg("user", DESIGN_PREFIX + label) else base
         val mem = if (useAuto || chat.title.startsWith("🤖")) Memory.recall(label) else emptyList()
@@ -487,7 +485,6 @@ fun isVision(m: String) = Regex("llava|vision|vl\\b|-vl|gemma3|gpt-4o|gpt-4\\.1|
 @Composable fun Library(act: MainActivity, openWeb: (String) -> Unit, back: () -> Unit) {
     val scope = rememberCoroutineScope()
     var editP by remember { mutableStateOf<Prov?>(null) }
-    keysP?.let { KeysDialog(it) { keysP = null } }
     var editT by remember { mutableStateOf<Tool?>(null) }
     var delP by remember { mutableStateOf<Prov?>(null) }
     var delT by remember { mutableStateOf<Tool?>(null) }
@@ -496,6 +493,7 @@ fun isVision(m: String) = Regex("llava|vision|vl\\b|-vl|gemma3|gpt-4o|gpt-4\\.1|
     var addT by remember { mutableStateOf(false) }
     var delTermuxTools by remember { mutableStateOf(false) }
     var keysP by remember { mutableStateOf<Prov?>(null) }
+    keysP?.let { KeysDialog(it) { keysP = null } }
     val imp = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { u ->
         if (u != null) scope.launch {
             val txt = withContext(Dispatchers.IO) { runCatching { act.contentResolver.openInputStream(u)!!.use { String(it.readBytes()) } }.getOrDefault("") }
@@ -700,15 +698,7 @@ fun isVision(m: String) = Regex("llava|vision|vl\\b|-vl|gemma3|gpt-4o|gpt-4\\.1|
                 GBtn(t("تجهيز Ubuntu وبيئة proot-distro", "Prepare Ubuntu & proot-distro"), Modifier.padding(top = 4.dp)) {
                     runCli(t("جارٍ تجهيز Ubuntu", "Preparing Ubuntu"), "pkg install -y proot-distro && (proot-distro login ubuntu -- true 2>/dev/null || proot-distro install ubuntu)", 2400000, true)
                 }
-                GBtn(t("تثبيت الجميع (بالتتابع)", "Install all (in order)")) {
-                    scope.launch {
-                        for (c in CLIS) {
-                            toast(t("جارٍ تثبيت ", "Installing ") + c.name + "…")
-                            val r = Termux.execWait(act, if (c.native) c.install else Termux.ub(c.install), 1800000)
-                            toast(if (r == null) "✗ " + c.name + ": " + t("لا رد", "no reply") else (if (r.first == 0) "✓ " else "✗ ") + c.name + (if (r.first != 0) "\n" + r.second.takeLast(150) else ""))
-                        }
-                    }
-                }
+                GBtn(t("تثبيت الجميع (بالتتابع)", "Install all (in order)")) { scope.launch { toast(installAllCli(act)) } }
                 CLIS.forEach { c ->
                     Column(Modifier.padding(top = 10.dp)) {
                         G(c.name + (if (c.chat) "  ✓ " + t("دردشة داخل التطبيق", "in-app chat") else if (c.gateway.isNotEmpty()) "  ⇄ " + t("بوابة: تُضاف مزوداً", "gateway: add as provider") else "  — " + t("تفاعلي فقط", "interactive only")), 15, true)
@@ -952,6 +942,17 @@ suspend fun cliInstalled(act: MainActivity, c: Cli): Boolean {
     val cmd = if (c.native) c.version else Termux.ub("export PATH=/usr/local/bin:/root/.local/bin:\$PATH; " + c.version)
     val r = Termux.execWait(act, cmd, 90000)
     return r != null && r.first == 0
+}
+
+/** Installs every CLI tool (OpenCode, Claude Code, Kilo, OmniRoute, FreeLLMAPI...) that is not installed yet, in order. */
+suspend fun installAllCli(act: MainActivity): String {
+    val out = mutableListOf<String>()
+    for (c in CLIS) {
+        if (cliInstalled(act, c)) { out.add("= ${c.name}: " + t("مثبّتة بالفعل", "already installed")); continue }
+        val r = Termux.execWait(act, if (c.native) c.install else Termux.ub(c.install), 1800000)
+        out.add(if (r == null) "✗ ${c.name}: " + t("لا رد", "no reply") else (if (r.first == 0) "✓ " else "✗ ") + c.name + (if (r.first != 0) "\n" + r.second.takeLast(150) else ""))
+    }
+    return out.joinToString("\n")
 }
 
 suspend fun linkAll(act: MainActivity): String {
