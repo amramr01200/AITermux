@@ -30,7 +30,7 @@ class MainActivity : ComponentActivity() {
                 override fun onDone(id: String?) { Store.speaking = false; if (Store.voiceChat && Store.visible) Store.sttTick++ }
             })
         }
-        requestPermissions(arrayOf("com.termux.permission.RUN_COMMAND", Manifest.permission.RECORD_AUDIO, Manifest.permission.POST_NOTIFICATIONS), 1)
+        requestPermissions(arrayOf("com.termux.permission.RUN_COMMAND", Manifest.permission.RECORD_AUDIO, Manifest.permission.POST_NOTIFICATIONS, Manifest.permission.CAMERA), 1)
         handle(intent)
         lifecycleScope.launch { discover() }
         setContent { App(this) }
@@ -87,6 +87,8 @@ class MainActivity : ComponentActivity() {
             if (Store.autoSetupAll) {
                 runCatching { fetchTermuxTools(this@MainActivity) }
                 runCatching { startAllRecipes(this@MainActivity) }
+                runCatching { installAllCli(this@MainActivity) }
+                runCatching { linkAll(this@MainActivity) }
             }
         }
         // Essential providers (FreeLLMAPI by default) are started through Termux right away; the rest start only when used.
