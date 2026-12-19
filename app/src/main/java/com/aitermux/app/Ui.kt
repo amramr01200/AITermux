@@ -48,6 +48,7 @@ import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.*
+import kotlinx.coroutines.sync.withLock
 import kotlin.reflect.KProperty
 import org.json.JSONArray
 import org.json.JSONObject
@@ -589,7 +590,7 @@ fun isVision(m: String) = Regex("llava|vision|vl\\b|-vl|gemma3|gpt-4o|gpt-4\\.1|
     fun runCli(label: String, cmd: String, ms: Long = 1200000, native: Boolean = false) {
         toast(label + "…")
         scope.launch {
-            val r = Termux.execWait(act, if (native) cmd else Termux.ub(cmd), ms)
+            val r = InstallLock.mutex.withLock { Termux.execWait(act, if (native) cmd else Termux.ub(cmd), ms) }
             toast(if (r == null) t("لا رد من Termux", "No reply from Termux") else (if (r.first == 0) "✓ " else "✗ ") + r.second.takeLast(200))
         }
     }
@@ -614,6 +615,7 @@ fun isVision(m: String) = Regex("llava|vision|vl\\b|-vl|gemma3|gpt-4o|gpt-4\\.1|
                         "Dify" to "https://api.dify.ai/v1",
                         "NVIDIA" to "https://integrate.api.nvidia.com/v1",
                         "Dahl" to "https://inference.dahl.global/v1",
+                        "OpenTyphoon" to "https://api.opentyphoon.ai/v1",
                         "Groq" to "https://api.groq.com/openai/v1",
                         "OpenRouter" to "https://openrouter.ai/api/v1",
                         "Gemini" to "https://generativelanguage.googleapis.com/v1beta/openai",
@@ -793,6 +795,7 @@ fun isVision(m: String) = Regex("llava|vision|vl\\b|-vl|gemma3|gpt-4o|gpt-4\\.1|
                 scope.launch { diag = t("جارٍ الفحص…", "Checking…"); diag = diagnose(act) }
             }
             GBtn(t("استرجاع النماذج المحذوفة (${Store.hidden.size})", "Restore deleted models (${Store.hidden.size})")) { Store.hidden.clear(); Store.save() }
+            PermissionsCard(act)
             VoiceCard(act)
             CloudCards(act) { diag = it }
             RouterCard()
@@ -949,7 +952,7 @@ suspend fun installAllCli(act: MainActivity): String {
     val out = mutableListOf<String>()
     for (c in CLIS) {
         if (cliInstalled(act, c)) { out.add("= ${c.name}: " + t("مثبّتة بالفعل", "already installed")); continue }
-        val r = Termux.execWait(act, if (c.native) c.install else Termux.ub(c.install), 1800000)
+        val r = InstallLock.mutex.withLock { Termux.execWait(act, if (c.native) c.install else Termux.ub(c.install), 1800000) }
         out.add(if (r == null) "✗ ${c.name}: " + t("لا رد", "no reply") else (if (r.first == 0) "✓ " else "✗ ") + c.name + (if (r.first != 0) "\n" + r.second.takeLast(150) else ""))
     }
     return out.joinToString("\n")
@@ -1230,21 +1233,21 @@ suspend fun callRoute(act: MainActivity, p: Prov, m: String, h: List<Msg>, imgs:
     if (p.kind == "claudecode" || p.kind == "opencode") {
         val omni = p.url.endsWith("omni")
         val dep = if (omni) Store.provs.firstOrNull { ":20128" in it.url } else Store.provs.firstOrNull { it.kind == "termux" }
-        val se = dep?.let { startAndWait(act, it) }
+        val se = dep?.let { startAndWait(act, it, quick = true) }
         if (se != null) return Result.failure(Exception(se))
         val x = Termux.execWait(act, if (p.kind == "opencode") Termux.opencodeCmd(m, h) else Termux.claudeCmd(m, h, if (omni) dep?.key else null), 900000)
         return if (x == null) Result.failure(Exception(t("لا رد من Termux (تحقق من الصلاحية أو المهلة)", "No reply from Termux (check permission or timeout)")))
         else if (x.first == 0 && x.second.isNotBlank()) Result.success(x.second)
         else Result.failure(Exception(x.second.takeLast(400).ifBlank { "exit " + x.first }))
     }
-    val startErr = startAndWait(act, p)
+    val startErr = startAndWait(act, p, quick = true)
     if (startErr != null) return Result.failure(Exception(startErr))
     if (":3001" in p.url && !p.url.startsWith("termux:")) {
         for (dep in Store.provs) {
             if (dep.id == p.id || dep.url.startsWith("termux:") || ":3001" in dep.url) continue
             if (!("127.0.0.1" in dep.url || "localhost" in dep.url)) continue
             if (dep.models.any { x -> x == m || m.endsWith("/" + x) || m.endsWith(":" + x) || x.endsWith(m) }) {
-                val de = startAndWait(act, dep)
+                val de = startAndWait(act, dep, quick = true)
                 if (de != null) return Result.failure(Exception(de))
             }
         }
@@ -1459,11 +1462,21 @@ fun detached(cmd: String): String {
 }
 
 /** Starts a local server through Termux (only if it is not answering) and waits for it. Returns null when ready, else an explanation with the log tail. */
-suspend fun startAndWait(act: MainActivity, p: Prov): String? {
+suspend fun startAndWait(act: MainActivity, p: Prov, quick: Boolean = false): String? {
     val cmd = Api.startCmdOf(p)
     if (cmd.isBlank()) return null
     val probe = Api.probeOf(p)
     if (withContext(Dispatchers.IO) { Api.aliveUrl(probe) }) return null
+    // Quick calls (made while answering a chat message) never trigger a fresh start and never wait long:
+    // if the server isn't already up, it is most likely still being installed/started by the background
+    // setup, so we fail fast and let the router move to the next candidate instead of blocking for minutes.
+    if (quick) {
+        repeat(8) {
+            delay(1000)
+            if (withContext(Dispatchers.IO) { Api.aliveUrl(probe) }) return null
+        }
+        return t("الخادم المحلي ليس جاهزاً بعد (قد يكون لا يزال يُثبَّت في الخلفية). سيحاول التطبيق مساراً آخر.", "The local server is not ready yet (it may still be installing in the background). The app will try another route.")
+    }
     val r = Termux.execWait(act, detached(cmd), 30000)
         ?: return t("لا رد من Termux: تحقق من allow-external-apps وصلاحية تشغيل الأوامر.", "No reply from Termux: check allow-external-apps and the run-commands permission.")
     repeat(if (":3001" in p.url) 150 else 90) {
