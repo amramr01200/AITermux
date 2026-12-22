@@ -129,7 +129,7 @@ object Api {
             val ms = JSONArray()
             h.forEachIndexed { i, m ->
                 val o = JSONObject().put("role", m.role).put("content", clean(m))
-                if (i == last && images.isNotEmpty()) o.put("images", JSONArray(images))
+                if (i == last && images.isNotEmpty()) o.put("images", JSONArray(images.map { it.substringAfter("base64,", it) }))
                 ms.put(o)
             }
             val r = post("$b/api/chat", p.key, JSONObject().put("model", model).put("stream", false).put("messages", ms).toString())
@@ -140,7 +140,7 @@ object Api {
             val o = JSONObject().put("role", m.role)
             if (i == last && images.isNotEmpty()) {
                 val parts = JSONArray().put(JSONObject().put("type", "text").put("text", clean(m)))
-                images.forEach { parts.put(JSONObject().put("type", "image_url").put("image_url", JSONObject().put("url", "data:image/jpeg;base64,$it"))) }
+                images.forEach { parts.put(JSONObject().put("type", "image_url").put("image_url", JSONObject().put("url", if (it.startsWith("data:")) it else "data:image/jpeg;base64,$it"))) }
                 o.put("content", parts)
             } else o.put("content", clean(m))
             ms.put(o)

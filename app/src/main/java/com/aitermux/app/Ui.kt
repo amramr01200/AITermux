@@ -257,7 +257,7 @@ fun isVision(m: String) = Regex("llava|vision|vl\\b|-vl|gemma3|gpt-4o|gpt-4\\.1|
         var budget = 60000
         val unread = mutableListOf<String>()
         atts.forEach { a ->
-            if (a.mime.startsWith("image")) imgs.add(Base64.encodeToString(a.bytes, Base64.NO_WRAP))
+            if (a.mime.startsWith("image")) imgs.add("data:" + a.mime.ifBlank { "image/jpeg" } + ";base64," + Base64.encodeToString(a.bytes, Base64.NO_WRAP))
             else {
                 val tx = readAttachment(act, a)
                 if (tx != null && tx.isNotBlank()) {
