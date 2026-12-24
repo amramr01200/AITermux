@@ -54,7 +54,7 @@ import kotlinx.coroutines.*
     }
     Row {
         TextButton({
-            val add = (reRecipes() + raptorRecipe()).filter { n -> Store.recipes.none { it.name == n.name } }
+            val add = (reRecipes() + raptorRecipe() + moreRecipes()).filter { n -> Store.recipes.none { it.name == n.name } }
             Store.recipes.addAll(add); Store.saveRecipes()
             Toast.makeText(act, "+" + add.size, Toast.LENGTH_SHORT).show()
         }) { Text(t("أدوات جاهزة (هندسة عكسية، DS-Bot)", "Ready tools (reverse-eng., DS-Bot)"), color = Gold) }
@@ -218,9 +218,11 @@ import kotlinx.coroutines.*
     }
     plugins().forEach { p -> G("🧩 /plu " + p.name + " (v" + p.version + ")" + (if (p.tool.isNotBlank()) " → " + p.tool else ""), 13) }
     Store.slashCmds.keys.sorted().forEach { k -> G("/" + k, 13) }
-    F(t("مستودع GitHub للإضافات (owner/repo)", "GitHub plugin repository (owner/repo)"), pluginRepo) { pluginRepo = it }
-    GBtn(t("استيراد من المستودع", "Import from repo"), Modifier.padding(top = 4.dp)) {
-        Store.appScope.launch { setDiag(t("جارٍ الاستيراد…", "Importing…")); setDiag(importPluginRepo(pluginRepo)) }
+    F(t("مستودع GitHub للمهارات (owner/repo)", "GitHub skill repository (owner/repo)"), pluginRepo) { pluginRepo = it }
+    G(t("يصلح لأي مستودع Skills حقيقي (Claude Code، OpenCode، ClawHub...) بملفات SKILL.md في أي مكان منه، وأيضاً لصيغة JSON المخصصة عندنا (plugins/*.json). يستورد النصوص فقط، لا يشغّل أي كود أو خادم.", "Works for any real Skills repo (Claude Code, OpenCode, ClawHub...) with SKILL.md files anywhere in it, and also our own plugins/*.json format. Imports text only — never runs any code or server."), 11)
+    Row {
+        TextButton({ Store.appScope.launch { setDiag(t("جارٍ البحث عن SKILL.md…", "Scanning for SKILL.md…")); setDiag(importSkillRepo(pluginRepo)) } }) { Text(t("استيراد مهارات (SKILL.md)", "Import skills (SKILL.md)"), color = Gold) }
+        TextButton({ Store.appScope.launch { setDiag(t("جارٍ الاستيراد…", "Importing…")); setDiag(importPluginRepo(pluginRepo)) } }) { Text(t("استيراد JSON", "Import JSON"), color = Gold) }
     }
 }
 

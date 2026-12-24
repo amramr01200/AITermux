@@ -40,6 +40,49 @@ fun expandSlash(text: String): Pair<String, String> {
 fun slashHelp(): String = (listOf("/plu <name> [text] — " + t("استخدام إضافة", "use a plugin")) +
     Store.slashCmds.keys.sorted().map { "/" + it } + plugins().map { "/plu " + it.name }).joinToString("\n")
 
+/** Splits a SKILL.md's YAML-ish frontmatter (--- name: ... description: ... ---) from its markdown body.
+ * Real Skill files (Claude Code, OpenCode, OpenClaw/ClawHub...) all use this same simple format. */
+private fun parseSkillMd(raw: String): Triple<String, String, String>? {
+    if (!raw.trimStart().startsWith("---")) return null
+    val body = raw.trimStart().removePrefix("---")
+    val end = body.indexOf("\n---")
+    if (end < 0) return null
+    val front = body.substring(0, end)
+    val rest = body.substring(end + 4).trimStart('\n', '\r')
+    fun field(k: String) = Regex("(?m)^$k\\s*:\\s*(.+)$").find(front)?.groupValues?.get(1)?.trim()?.trim('"', '\'')
+    val name = field("name") ?: return null
+    val desc = field("description") ?: ""
+    return Triple(name, desc, rest)
+}
+
+/** Finds every SKILL.md anywhere in a GitHub repo (any depth) via its file tree, and imports each as a plugin:
+ * the frontmatter's name/description plus the instructions body become the skill text the model reads.
+ * This is the real, general "Skill" format used by Claude Code, OpenCode and OpenClaw's ClawHub marketplace —
+ * importing this way only ever pulls in instructions text, never OpenClaw's own agent runtime or gateway. */
+suspend fun importSkillRepo(repo: String): String = withContext(Dispatchers.IO) {
+    runCatching {
+        val r = repo.trim().removePrefix("https://github.com/").removeSuffix("/").removeSuffix(".git")
+        val (ic, ib) = Api.callH("GET", "https://api.github.com/repos/$r", mapOf("Accept" to "application/vnd.github+json"))
+        if (ic != 200) return@runCatching "✗ " + t("تعذّر الوصول للمستودع (HTTP $ic)", "Could not reach the repository (HTTP $ic)")
+        val branch = JSONObject(ib).optString("default_branch", "main")
+        val (tc, tb) = Api.callH("GET", "https://api.github.com/repos/$r/git/trees/$branch?recursive=1", mapOf("Accept" to "application/vnd.github+json"))
+        if (tc != 200) return@runCatching "✗ " + t("تعذّرت قراءة ملفات المستودع (HTTP $tc)", "Could not list repository files (HTTP $tc)")
+        val tree = JSONObject(tb).optJSONArray("tree") ?: JSONArray()
+        var n = 0
+        for (i in 0 until tree.length()) {
+            val path = tree.getJSONObject(i).optString("path")
+            if (!path.endsWith("SKILL.md", ignoreCase = true)) continue
+            val (fc, fb) = Api.callH("GET", "https://raw.githubusercontent.com/$r/$branch/$path", emptyMap())
+            if (fc != 200) continue
+            val parsed = parseSkillMd(fb) ?: continue
+            savePlugin(Plug(parsed.first, "1.0", (parsed.second + "\n\n" + parsed.third).trim(), ""))
+            n++
+        }
+        if (n > 0) "✓ " + t("استُوردت ", "Imported ") + n + " " + t("مهارة من ", "skill(s) from ") + r
+        else "✗ " + t("لم أجد أي SKILL.md في هذا المستودع", "No SKILL.md found in this repository")
+    }.getOrElse { "✗ " + (it.message ?: "") }
+}
+
 /** Imports plugin manifests (JSON files with name/version/skill/tool) from a GitHub repository's root or /plugins folder. */
 suspend fun importPluginRepo(repo: String): String = withContext(Dispatchers.IO) {
     runCatching {
