@@ -51,6 +51,7 @@ object Store {
     var askSetup by mutableStateOf(false)
     var setupRunning by mutableStateOf(false)
     var autoSetupAll by mutableStateOf(true)
+    var fetchedToolsOnce by mutableStateOf(false)
     val recipes = mutableStateListOf<Recipe>()
     val cmdLog = mutableStateListOf<String>()
     /** "risky" = ask only before dangerous commands, "all" = ask before every command, "auto" = never ask (still logged). */
@@ -79,7 +80,7 @@ object Store {
     fun saveRecipes() {
         val a = JSONArray()
         for (r in recipes) a.put(JSONObject().put("id", r.id).put("name", r.name).put("install", r.install).put("start", r.start).put("port", r.port).put("check", r.check).put("notes", r.notes))
-        val s = JSONObject().put("autoAll", autoSetupAll).put("autonomy", autonomy).put("recipes", a).put("log", JSONArray(cmdLog.toList()))
+        val s = JSONObject().put("autoAll", autoSetupAll).put("fetchedOnce", fetchedToolsOnce).put("autonomy", autonomy).put("recipes", a).put("log", JSONArray(cmdLog.toList()))
             .put("tasks", JSONObject(taskStats.toMap())).put("notes", JSONArray(notes.toList())).put("mcp", JSONArray(mcpServers.toList())).put("plugins", JSONArray(plugins.toList())).put("slash", JSONObject(slashCmds.toMap())).put("todos", JSONArray(todos.toList())).put("inv", inventory).put("autoOn", autoOn).put("freeOnly", routerFreeOnly).toString(2)
         io.execute { runCatching { recipesFile().writeText(s) } }
     }
@@ -91,6 +92,7 @@ object Store {
                 val o = JSONObject(file.readText())
                 autonomy = o.optString("autonomy", "risky")
                 autoSetupAll = o.optBoolean("autoAll", true)
+                fetchedToolsOnce = o.optBoolean("fetchedOnce")
                 autoOn = o.optBoolean("autoOn"); routerFreeOnly = o.optBoolean("freeOnly", true)
                 inventory = o.optString("inv")
                 o.optJSONArray("mcp")?.let { a -> for (i in 0 until a.length()) mcpServers.add(a.getString(i)) }
@@ -283,8 +285,9 @@ object Store {
 
     /** Removes junk entries and merges duplicate providers (same URL + same key). Returns how many entries were removed. */
     fun dedupe(): Int {
-        val before = provs.size + tools.size
+        val before = provs.size + tools.size + recipes.size
         fixLocalUrls()
+        recipes.removeAll { it.notes == "Termux package" }
         provs.removeAll { p ->
             val u = p.url.lowercase().trimEnd('/')
             (p.kind == "termux" && "127.0.0.1" !in u && "localhost" !in u) || u.endsWith("/models") || "freepi.ai" in u
@@ -310,7 +313,7 @@ object Store {
         val seen = HashSet<String>()
         tools.removeAll { x -> !seen.add(x.url + "|" + x.name) }
         save()
-        return before - (provs.size + tools.size)
+        return before - (provs.size + tools.size + recipes.size)
     }
 
     fun clearLibrary() { provs.clear(); tools.clear(); save() }

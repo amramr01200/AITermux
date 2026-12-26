@@ -11,11 +11,6 @@ suspend fun fetchTermuxTools(act: MainActivity): String {
             Store.provs.any { it.name.equals(name, true) } || Store.tools.any { it.name.equals(name, true) }
     fun add(r: Recipe) { if (has(r.name, r.start, r.port)) dup++ else { Store.recipes.add(r); added++ } }
 
-    val man = Termux.execWait(act, "apt-mark showmanual 2>/dev/null | head -n 400", 60000)?.second.orEmpty().lines().map { it.trim() }.filter { it.isNotEmpty() }
-    for (p in man) {
-        if (p.startsWith("lib") || p in BASE_PKGS || p.endsWith("-static") || !p.matches(Regex("[a-z0-9][a-z0-9+._-]*"))) continue
-        add(Recipe(uid(), p, "pkg install -y $p", "", 0, "dpkg -s $p >/dev/null 2>&1", "Termux package"))
-    }
     val npm = Termux.execWait(act, "npm ls -g --depth=0 2>/dev/null | tail -n +2 | sed 's/.*── //' | sed 's/@[0-9][^@]*\$//'", 60000)?.second.orEmpty().lines().map { it.trim() }.filter { it.isNotEmpty() && it != "npm" && it != "corepack" && !it.startsWith("/") }
     for (n in npm) add(Recipe(uid(), n, "npm install -g $n", "", 0, "npm ls -g $n --depth=0 >/dev/null 2>&1", "global npm tool"))
 

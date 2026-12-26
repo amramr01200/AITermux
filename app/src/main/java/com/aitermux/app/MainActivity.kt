@@ -85,7 +85,7 @@ class MainActivity : ComponentActivity() {
         lifecycleScope.launch {
             runCatching { initSetup(this@MainActivity) }
             if (Store.autoSetupAll) {
-                runCatching { fetchTermuxTools(this@MainActivity) }
+                if (!Store.fetchedToolsOnce) { runCatching { fetchTermuxTools(this@MainActivity) }; Store.fetchedToolsOnce = true; Store.saveSetup() }
                 runCatching { startAllRecipes(this@MainActivity) }
                 runCatching { installAllCli(this@MainActivity) }
                 runCatching { linkAll(this@MainActivity) }
