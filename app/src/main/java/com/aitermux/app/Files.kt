@@ -11,6 +11,8 @@ fun readAttachment(ctx: Context, a: Att): String? {
     return when {
         a.mime.startsWith("text") || ext in TEXT_EXT || a.mime == "application/json" || a.mime == "application/xml" -> String(a.bytes)
         ext == "docx" || a.mime.contains("wordprocessingml") -> runCatching { docxText(a.bytes) }.getOrNull()
+        ext == "pptx" || a.mime.contains("presentationml") -> runCatching { pptxText(a.bytes) }.getOrNull()
+        ext == "xlsx" || a.mime.contains("spreadsheetml") -> runCatching { xlsxText(a.bytes) }.getOrNull()
         ext == "pdf" || a.mime == "application/pdf" -> runCatching { pdfText(ctx, a.bytes) }.getOrNull()
         else -> null
     }
@@ -29,6 +31,60 @@ fun docxText(b: ByteArray): String {
         }
     }
     return ""
+}
+
+/** Every slideN.xml's text runs, slide by slide, in order (ooxml stores each slide as its own numbered file). */
+fun pptxText(b: ByteArray): String {
+    val slides = HashMap<Int, String>()
+    java.util.zip.ZipInputStream(b.inputStream()).use { z ->
+        var e = z.nextEntry
+        while (e != null) {
+            val m = Regex("ppt/slides/slide(\\d+)\\.xml$").find(e.name)
+            if (m != null) {
+                val xml = String(z.readBytes())
+                val text = Regex("<a:t>(.*?)</a:t>").findAll(xml).joinToString(" ") { it.groupValues[1] }
+                    .replace("&amp;", "&").replace("&lt;", "<").replace("&gt;", ">").replace("&quot;", "\"").replace("&apos;", "'")
+                slides[m.groupValues[1].toInt()] = text
+            }
+            e = z.nextEntry
+        }
+    }
+    return slides.toSortedMap().entries.joinToString("\n\n") { "Slide ${it.key}: ${it.value}" }
+}
+
+/** Reads the shared-string table and every worksheet's cells (by their <v> values, resolving shared-string indices),
+ * and renders each sheet as a simple tab-separated text grid — enough for a model to read the data. */
+fun xlsxText(b: ByteArray): String {
+    val entries = HashMap<String, ByteArray>()
+    java.util.zip.ZipInputStream(b.inputStream()).use { z ->
+        var e = z.nextEntry
+        while (e != null) { entries[e.name] = z.readBytes(); e = z.nextEntry }
+    }
+    val shared = entries["xl/sharedStrings.xml"]?.let { String(it) }?.let { xml ->
+        Regex("(?s)<si>(.*?)</si>").findAll(xml).map { si ->
+            Regex("<t[^>]*>(.*?)</t>").findAll(si.groupValues[1]).joinToString("") { it.groupValues[1] }
+                .replace("&amp;", "&").replace("&lt;", "<").replace("&gt;", ">").replace("&quot;", "\"").replace("&apos;", "'")
+        }.toList()
+    } ?: emptyList()
+    val sheets = entries.keys.filter { it.startsWith("xl/worksheets/sheet") && it.endsWith(".xml") }.sorted()
+    val out = StringBuilder()
+    for (sheetPath in sheets.take(5)) {
+        val xml = String(entries[sheetPath]!!)
+        out.append("Sheet ").append(sheetPath.substringAfterLast('/')).append(":\n")
+        val rows = Regex("(?s)<row[^>]*>(.*?)</row>").findAll(xml)
+        var rowN = 0
+        for (row in rows) {
+            if (++rowN > 500) break
+            val cells = Regex("(?s)<c[^>]*?(?:\\s+t=\"(\\w+)\")?[^>]*>(?:<f>.*?</f>)?(?:<v>(.*?)</v>)?</c>").findAll(row.groupValues[1])
+            val line = cells.joinToString("\t") { c ->
+                val type = c.groupValues[1]; val v = c.groupValues[2]
+                if (v.isBlank()) "" else if (type == "s") shared.getOrNull(v.toIntOrNull() ?: -1) ?: "" else v
+            }
+            if (line.isNotBlank()) out.append(line).append("\n")
+        }
+        out.append("\n")
+    }
+    return out.toString().trim().ifBlank { "(empty spreadsheet or unsupported format)" }
 }
 
 fun pdfText(ctx: Context, b: ByteArray): String {
