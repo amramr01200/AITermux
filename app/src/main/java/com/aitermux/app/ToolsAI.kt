@@ -198,9 +198,10 @@ internal suspend fun toolLoopWith(
     limitNote: String = "Tool step limit reached. Last result:\n",
     maxSteps: Int = 10
 ): Result<String> {
-    val sys = (h.firstOrNull { it.role == "system" }?.text ?: "") + "\n\n" + toolsPrompt()
+        val base = Semsem.prepare(h)
+    val sys = (base.firstOrNull { it.role == "system" }?.text ?: "") + "\n\n" + toolsPrompt()
     val msgs = ArrayList<Msg>()
-    msgs.add(Msg("system", sys)); msgs.addAll(h.filter { it.role != "system" })
+    msgs.add(Msg("system", sys)); msgs.addAll(base.filter { it.role != "system" })
     val used = ArrayList<String>()
     var last = ""
     for (step in 1..maxSteps) {
