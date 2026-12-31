@@ -60,6 +60,15 @@ Tools:
 - sec_history {}: the last security-related commands from the app's log, with success marks — use it to write an accurate report.
 - report_save {title, body}: save a Markdown report under ~/reports (the owner confirms the write).
 - apk_analyze {path}: static review of an APK stored in the app's scan folder (path "~/scan/<name>.apk", or empty to list what is stored): binary manifest (permissions, exported components, debuggable/backup/cleartext flags), signing certificate, and DEX string findings (http endpoints, exposed keys, weak crypto patterns) ranked by severity. The owner imports the APK from Settings → APK analysis (file picker) first. Use it only on apps the owner owns or is authorised to review.
+- token_renew {provider}: auto-renew an exhausted provider key using temp email.\
+- token_renew_all {}: check all providers and renew exhausted keys.\
+- web_vuln_scan {target}: comprehensive web vulnerability analysis (XSS, SQLi, headers, endpoints).\
+- web_vuln_quick {target, type: xss|sqli|headers}: quick vulnerability check.\
+- cloud_link_all {}: link all cloud spaces and sync intelligence.\
+- cloud_create_link {name}: create a new cloud space and auto-link it.\
+- merge_provider_ai {}: merge intelligence from all AI providers into the brain.\
+- use_all_tools {task}: execute a task using ALL available tools, providers, and cloud intelligence.\
+- self_upgrade {}: auto-upgrade skills from web sources (GitHub, Stack Overflow, documentation).
 MCP tools available:
 """ + Mcp.toolListForPrompt().ifBlank { "(none connected)" } +
     """
@@ -155,6 +164,15 @@ suspend fun runTool(act: MainActivity, name: String, args: JSONObject): String {
             "sec_history" -> secHistory()
             "report_save" -> reportSave(act, args.optString("title"), args.optString("body"))
             "apk_analyze" -> apkAnalyze(act, args.optString("path"))
+            "token_renew" -> TokenRenewer.renewProviderKey(act, Store.provs.firstOrNull { it.name.equals(args.optString("provider"), true) } ?: return@runCatching "error: provider not found")
+            "token_renew_all" -> TokenRenewer.checkAndRenewAll(act)
+            "web_vuln_scan" -> WebVuln.analyzeWebVulnerabilities(act, args.optString("target"))
+            "web_vuln_quick" -> WebVuln.quickScan(act, args.optString("target"), args.optString("type", "xss"))
+            "cloud_link_all" -> CloudLinker.linkAllSpaces(act)
+            "cloud_create_link" -> CloudLinker.createAndLinkSpace(act, args.optString("name", "smart_space_${uid()}"))
+            "merge_provider_ai" -> CloudLinker.mergeAllProviderIntelligence(act)
+            "use_all_tools" -> SelfEvolve.useAllToolsForTask(act, args.optString("task"))
+            "self_upgrade" -> SelfEvolve.autoUpgradeSkills(act)
             else -> unknownToolMessage(name)
         }
     }.getOrElse { "error: " + (it.message ?: "") }
