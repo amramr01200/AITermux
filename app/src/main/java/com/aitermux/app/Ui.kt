@@ -152,11 +152,13 @@ fun isVision(m: String) = Regex("llava|vision|vl\\b|-vl|gemma3|gpt-4o|gpt-4\\.1|
                     "agent" -> AgentScreen(act) { screen = "chat" }
                     "talk" -> TalkScreen(act) { screen = "chat" }
                     "preview" -> PreviewScreen(UiState.previewHtml) { screen = "chat" }
+                    "term" -> TerminalScreen(act) { screen = "chat" }
+                    "mail" -> MailScreen(act) { screen = "chat" }
                     "lib" -> Library(act, { webUrl = it; screen = "web" }) { screen = "chat" }
                     "web" -> WebScreen(webUrl) { screen = "lib" }
                     "add" -> AddScreen(act) { screen = "chat" }
                     "lang" -> LangScreen { screen = "chat" }
-                    else -> SettingsScreen(act) { screen = "chat" }
+                    else -> SettingsScreen(act, { screen = "chat" }, { screen = it })
                 }
             }
         }
@@ -765,7 +767,7 @@ fun isVision(m: String) = Regex("llava|vision|vl\\b|-vl|gemma3|gpt-4o|gpt-4\\.1|
     }
 }
 
-@Composable fun SettingsScreen(act: MainActivity, back: () -> Unit) {
+@Composable fun SettingsScreen(act: MainActivity, back: () -> Unit, go: (String) -> Unit = {}) {
     val scope = rememberCoroutineScope()
     var add by remember { mutableStateOf(false) }
     var status by remember { mutableStateOf("") }
@@ -796,6 +798,23 @@ fun isVision(m: String) = Regex("llava|vision|vl\\b|-vl|gemma3|gpt-4o|gpt-4\\.1|
             }
             GBtn(t("استرجاع النماذج المحذوفة (${Store.hidden.size})", "Restore deleted models (${Store.hidden.size})")) { Store.hidden.clear(); Store.save() }
             PermissionsCard(act)
+            EnvCard(act, { diag = it }, go)
+            MailCard(act, { diag = it }, go)
+            Mail2Card(act) { diag = it }
+            BrainCard(act) { diag = it }
+            SecCard(act) { diag = it }
+            ReleasesCard(act) { diag = it }
+            SelfMapCard(act) { diag = it }
+            BrowserCard(act) { diag = it }
+            SelfAdminCard(act) { diag = it }
+            MediaCard(act) { diag = it }
+            VideoStudioCard(act) { diag = it }
+            KeyGuardCard(act) { diag = it }
+            ArtexCard(act) { diag = it }
+            PentestCard(act) { diag = it }
+            ScopeCard(act) { diag = it }
+            SkillsCard(act) { diag = it }
+            ApkCard(act) { diag = it }
             VoiceCard(act)
             CloudCards(act) { diag = it }
             RouterCard()
@@ -803,6 +822,7 @@ fun isVision(m: String) = Regex("llava|vision|vl\\b|-vl|gemma3|gpt-4o|gpt-4\\.1|
             RaptorCard(act) { diag = it }
             StorageCard(act) { diag = it }
             TodosPluginsCard(act) { diag = it }
+            SaqlCard(act) { diag = it }
             AdbCard(act) { diag = it }
             AppearanceCard()
             SetupCards(act) { diag = it }

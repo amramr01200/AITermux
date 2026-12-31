@@ -3,10 +3,11 @@ package com.aitermux
 import kotlinx.coroutines.*
 import org.json.JSONObject
 
-private fun toolsPrompt(): String = """You can use tools. To use one, reply with ONLY a JSON object: {"tool":"<name>","args":{...}} and nothing else. You will receive the result and may call another tool. When you have the final answer, reply normally without JSON.
+fun toolsPrompt(): String = """You can use tools. To use one, reply with ONLY a JSON object: {"tool":"<name>","args":{...}} and nothing else. You will receive the result and may call another tool. When you have the final answer, reply normally without JSON.
 Tools:
 - termux_run {command}: run a shell command in Termux (the owner approves risky ones).
 - recipe {name, step: install|start|check}: run a saved tool recipe.
+- auto_boot {}: install and start every built-in tool now (reverse-engineering, security scanners, Kali with nmap/sqlmap/caido-cli, Ollama + a small local model), start the local servers and create the cloud brain space.
 - list_recipes {}: saved tools, their ports and notes.
 - read_file {path}: read a text file (first 4000 characters).
 - memory_search {query}; memory_save {title, body}: the owner's knowledge notes.
@@ -17,24 +18,60 @@ Tools:
 - web_fetch {url}: read a public web page as text.
 - web_search {query, source: wiki|github|so}: search Wikipedia, GitHub repositories or Stack Overflow.
 - write_file {path, content}: create or overwrite a file in Termux (the owner sees a diff first; a .bak copy is kept).
+- scaffold {kind, name}: create a ready-to-run starter project in ~/proj/<name> — kind is html, python, node or android — with its README. Every file write is confirmed by the owner.
 - todo_add {text}; todo_list {}; todo_done {id}: the owner's task list.
 - git_clone {url, path}: clone a git repository into Termux.
+- repo_scan {path}: inspect a cloned repository — branch, remote, last commits, working-tree changes, file count, tree, languages, README. Run it right after git_clone and before any edit.
+- repo_find {path, query}: search text inside a cloned repository (40 hits).
+- repo_edit {path, file, find, replace, all}: literal text replacement in one file of the repository; the owner confirms the diff before it is written.
+- repo_diff {path}: working-tree diff of the repository (stat + patch).
+- repo_commit {path, message}: stage everything and commit locally (owner confirms); does not push.
+- repo_push {path}: push the current branch — needs a credential stored in Termux; reports exactly what git printed.
+- repo_auth {}: safe read-only check of the GitHub CLI sign-in (gh auth status) before opening a private repository; says clearly what to run when the token is missing. No token is ever printed or saved.
 - raptor_scan {mode: scan|agentic, path}: run RAPTOR's security scanner (Semgrep, +LLM validation with "agentic") on a path you own or are authorised to test. Always confirmed by the owner; slow.
 - phone {goal}: operate the phone through the accessibility service (asks the owner first).
 - mcp {server, tool, args}: call a tool on a connected MCP server.
+- inbox_status {}: the mohmol.org temporary e-mail address on the inbox screen, with its likely verification codes, links and inbox text (the owner keeps that screen open).
+- inbox_clear {}: clear the captured inbox text.
+- mail_new {}: create a throwaway address on the second temp-mail service (Guerrilla Mail) and save its session.
+- mail_inbox {}: read that inbox over its API; returns the newest messages with likely verification codes and links.
+- cloud_signup {}: create a Supabase account with the captured temporary address, wait for the confirmation e-mail, confirm and sign in.
+- skill_learn {query}: search GitHub for skill repositories and import their SKILL.md files as plugins (increases your own skills).
+- security_scan {tool: nuclei|httpx|subfinder|katana|naabu|dnsx|tlsx|ffuf|amass|nmap|sqlmap, target, extra}: run an authorised open-source security scan (the owner confirms first; only on targets the owner owns or may test).
+- key_status {}: state of the saved API keys per provider (healthy / some exhausted / all exhausted) with the page to create a new key.
+- check_updates {}: compare GitHub's latest release of each security tool (nuclei, httpx, subfinder, katana, naabu, dnsx, ffuf, amass, sqlmap, tlsx) with the version installed in Termux; reports up-to-date / update available / not installed with links.
+- latest_releases {repos}: latest GitHub release tag, date, link and short notes for owner/name repos (comma separated; empty = the security toolbox).
+• built-in skills (plugins, the owner loads one with /plu <name>): coding (write→run→fix loop), media (image_gen/speak/make_video), web (web_browse/web_js/web_search), pentest, artex, saql.
+- pentest_skill {}: load the built-in "pentest" methodology (Kali, Burp Suite, Caido, SQLMap, Nmap, the scanner toolbox, AI-assisted testing) and return it.
+- capabilities {}: your own capability map — every built-in tool, the shell commands that exist in the active environment, installed toolchains (python/node/clang/git…) with versions, saved recipes, and rules for chaining them. Call it once before writing code or a multi-step plan so you only use what really exists.
+- tools_list {filter}: every tool name with its arguments and a one-line description (filter is optional) — call it when unsure of a tool name or what it needs.
+- web_browse {url}: open a page in the app's real browser engine (JavaScript runs), returning title, readable text and up to 60 links — use it to read modern sites and follow links.
+- web_js {url, js}: open a page then run JavaScript in it (click, fill inputs, submit a form) and return the value it produced; call web_browse again afterwards to read the new page.
+- model_admin {action: list|add|remove|hide|restore|free_only|refresh, name, url, key, provider, model, value}: manage the app's model list yourself — add a provider, remove one, hide or restore models (comma separated), switch free-only, refresh model lists.
+- expert_task {goal}: run a big goal as an expert job — a planner splits it into 2-5 steps with roles (code/design/reason/translate/summary/chat); every step runs with the best model for its role and full tool access; results are combined into the final answer. Use for a video plan, a website, a program, a report.
+- image_gen {prompt, out, width, height}: generate an image from a text prompt (Pollinations, no key) and save it in the active environment (default ~/gen/img-<time>.jpg). Use it for video scenes, illustrations and covers.
+- video_slideshow {images, out, seconds, audio}: assemble image paths (comma separated) into an MP4 (1280x720, H.264) with ffmpeg; seconds per image, optional audio file. Needs ffmpeg installed in the active environment.
+- speak {text, lang, out}: turn text into speech with the phone's TTS engine and save it as a WAV in the active environment (~/gen). Use it for narration or voice-overs.
+- make_video {script, seconds, voice}: one-shot video studio — a planner writes 3-6 scenes from the brief, one image per scene is generated, optional narration (voice: off|ar|en), then a clip per scene is built so the narration fits the scene's length and the clips are joined into an MP4 with ffmpeg. Give the brief (topic, style, language) in `script`.
+- artex_api {method, path, body}: call the self-hosted ARTEX pentest platform (Settings → ARTEX). Start with GET to discover endpoints; use only on targets the owner owns or may test.
+- kali_run {command}: run a command inside Kali Linux (Termux proot-distro), e.g. nmap, sqlmap, caido-cli, burpsuite or PentestGPT; the owner confirms first. Only on targets you own or are authorised to test.
+- pentest_setup {step: check|kali|web|burp|ai}: install or repair the penetration-testing stack: check (what is installed), kali (proot-distro Kali), web (nmap, sqlmap, caido-cli), burp (Burp Suite), ai (PentestGPT); each step asks the owner.
+- scope_set {domains}: set (comma separated) or clear (empty) the authorised scope; any security_scan or kali_run outside it is refused before confirmation.
+- sec_history {}: the last security-related commands from the app's log, with success marks — use it to write an accurate report.
+- report_save {title, body}: save a Markdown report under ~/reports (the owner confirms the write).
+- apk_analyze {path}: static review of an APK stored in the app's scan folder (path "~/scan/<name>.apk", or empty to list what is stored): binary manifest (permissions, exported components, debuggable/backup/cleartext flags), signing certificate, and DEX string findings (http endpoints, exposed keys, weak crypto patterns) ranked by severity. The owner imports the APK from Settings → APK analysis (file picker) first. Use it only on apps the owner owns or is authorised to review.
 MCP tools available:
-""" + Mcp.toolListForPrompt().ifBlank { "(none connected)" }
+""" + Mcp.toolListForPrompt().ifBlank { "(none connected)" } +
+    """
 
-private fun parseToolCall(txt: String): JSONObject? {
-    val a = txt.indexOf('{'); val b = txt.lastIndexOf('}')
-    if (a < 0 || b <= a || txt.substring(0, a).trim().length > 40) return null
-    val j = runCatching { JSONObject(txt.substring(a, b + 1)) }.getOrNull() ?: return null
-    return if (j.has("tool")) j else null
-}
+How to work: decide the goal, then reply with exactly ONE tool call as JSON; wait for the [tool result]; use it to decide the next step; when done, answer clearly and say which tools produced the answer. Prefer termux_run for shell (built-in environment or Termux), write_file/read_file for files, web_fetch/web_search for the web, security_scan/artex_api for authorised security work, web_browse/web_js for real sites (JavaScript) and their links, model_admin to shape the model list, expert_task for big multi-part goals, speak/make_video for voice-overs and complete videos, memory_save for lasting notes, ask_model to delegate. Before writing code or planning several steps, call capabilities {} once: use only the tools and commands it lists, then verify each step by running it or reading the file back. To work on a repository from a link do: git_clone → repo_scan → repo_find → repo_edit → repo_diff → repo_commit, and repo_push only when the owner has credentials in Termux. If you are unsure about a tool name, call tools_list {} first; simple aliases (shell→termux_run, fetch→web_fetch, browse→web_browse, image→image_gen, apk→apk_analyze…) are accepted."""
+
+internal fun parseToolCall(txt: String): JSONObject? = parseToolCalls(txt).firstOrNull()
 
 /** Runs one built-in tool and returns its text result. */
 suspend fun runTool(act: MainActivity, name: String, args: JSONObject): String {
     return runCatching {
+        missingArgsMessage(name, args)?.let { return@runCatching it }
         when (name) {
             "termux_run" -> {
                 val cmd = args.optString("command")
@@ -44,6 +81,7 @@ suspend fun runTool(act: MainActivity, name: String, args: JSONObject): String {
                 if (x == null) { logCmd(cmd, -1, "no reply"); "error: no reply from Termux" }
                 else { logCmd(cmd, x.first, x.second.takeLast(160)); "exit ${x.first}\n" + x.second.takeLast(1500) }
             }
+            "auto_boot" -> autoBootstrap(act, true).takeLast(3000)
             "recipe" -> {
                 val r = Store.recipes.firstOrNull { it.name.equals(args.optString("name"), true) } ?: return@runCatching "error: no recipe named '${args.optString("name")}'"
                 runRecipe(act, r, args.optString("step", "check"))
@@ -68,19 +106,56 @@ suspend fun runTool(act: MainActivity, name: String, args: JSONObject): String {
             "todo_add" -> { addTodo(args.optString("text")); "added" }
             "todo_list" -> todosForPrompt()
             "todo_done" -> { toggleTodo(args.optString("id")); "ok" }
-            "git_clone" -> {
-                val url = args.optString("url"); val path = args.optString("path").ifBlank { url.substringAfterLast('/').removeSuffix(".git") }
-                val x = Termux.execWait(act, "git clone --depth 1 \"$url\" \"$path\" 2>&1 | tail -n 15", 300000)
-                x?.second ?: "error: no reply from Termux"
-            }
+            "git_clone" -> repoClone(act, args.optString("url"), args.optString("path"))
+            "repo_scan" -> repoScan(act, args.optString("path"))
+            "repo_find" -> repoFind(act, args.optString("path"), args.optString("query"))
+            "repo_edit" -> repoEdit(act, args.optString("path"), args.optString("file"), args.optString("find"), args.optString("replace"), args.optBoolean("all", false))
+            "repo_diff" -> repoDiff(act, args.optString("path"))
+            "repo_commit" -> repoCommit(act, args.optString("path"), args.optString("message"))
+            "repo_push" -> repoPush(act, args.optString("path"))
+            "repo_auth" -> { val a = repoAuth(act); repoAuthMessage(a) }
             "web_search" -> webSearch(args.optString("query"), args.optString("source", "wiki"))
             "write_file" -> writeFileTool(act, args.optString("path"), args.optString("content"))
+            "scaffold" -> scaffoldTool(act, args.optString("kind"), args.optString("name"))
             "phone" -> {
                 if (!allowPhone(args.optString("goal"))) "the owner declined phone control"
                 else { runAgent(act, args.optString("goal")); Store.agentLog.takeLast(6).joinToString("\n") }
             }
             "mcp" -> Mcp.call(args.optString("server"), args.optString("tool"), args.optJSONObject("args") ?: JSONObject())
-            else -> "error: unknown tool '$name'"
+            "inbox_status" -> TempMail.summary()
+            "inbox_clear" -> { TempMail.reset(); "ok" }
+            "mail_new" -> gmNew()
+            "mail_inbox" -> gmInbox()
+            "cloud_signup" -> sbSignupWithMail(act)
+            "skill_learn" -> learnSkillsFromGithub(args.optString("query").ifBlank { "skill" })
+            "security_scan" -> secRun(act, args.optString("tool"), args.optString("target"), args.optString("extra"))
+            "key_status" -> keyGuardReport()
+            "check_updates" -> releasesReport(act)
+            "latest_releases" -> latestReleasesText(args.optString("repos"))
+            "capabilities" -> capabilitiesText(act)
+            "tools_list" -> toolsListText(args.optString("filter"))
+            "web_browse" -> webBrowse(act, args.optString("url"))
+            "web_js" -> webJs(act, args.optString("url"), args.optString("js"))
+            "model_admin" -> modelAdmin(act, args)
+            "expert_task" -> expertTask(act, args.optString("goal"))
+            "image_gen" -> imageGen(act, args.optString("prompt"), args.optString("out"), args.optInt("width", 1024), args.optInt("height", 1024))
+            "video_slideshow" -> videoSlideshow(act, args.optString("images"), args.optString("out"), args.optInt("seconds", 3), args.optString("audio"))
+            "speak" -> ttsSave(act, args.optString("text"), args.optString("out"), args.optString("lang"))
+            "make_video" -> makeVideo(act, args.optString("script"), args.optInt("seconds", 4), args.optString("voice", "off"))
+            "artex_api" -> {
+                val m = args.optString("method", "GET"); val path = args.optString("path", "/api/tasks")
+                val b = args.opt("body")
+                val body = when (b) { is org.json.JSONObject, is org.json.JSONArray -> b.toString(); else -> args.optString("body") }
+                if (!allowArtex(m, path, body)) "the owner declined this ARTEX request" else artexApi(m, path, body)
+            }
+            "kali_run" -> kaliRun(act, args.optString("command"))
+            "pentest_setup" -> pentestSetup(act, args.optString("step", "check"))
+            "pentest_skill" -> { ensurePentestSkill(); PENTEST_SKILL.take(1800) }
+            "scope_set" -> scopeSet(args.optString("domains"))
+            "sec_history" -> secHistory()
+            "report_save" -> reportSave(act, args.optString("title"), args.optString("body"))
+            "apk_analyze" -> apkAnalyze(act, args.optString("path"))
+            else -> unknownToolMessage(name)
         }
     }.getOrElse { "error: " + (it.message ?: "") }
 }
@@ -93,24 +168,45 @@ private suspend fun allowPhone(goal: String): Boolean {
     return ok
 }
 
-/** Lets any model use the app's tools: it asks for a tool in JSON, the app runs it, and the result goes back (max 6 steps). */
-suspend fun toolLoop(act: MainActivity, h: List<Msg>, call: suspend (List<Msg>) -> Result<String>): Result<String> {
-    runCatching { Mcp.ensureLoaded() }
+/**
+ * The tool loop itself, free of Android: [run] executes one tool and returns its text.
+ * [toolLoop] passes runTool; the unit tests pass a fake runner.
+ * Every call found in one reply is executed in order and all results go back in ONE message.
+ */
+internal suspend fun toolLoopWith(
+    h: List<Msg>,
+    call: suspend (List<Msg>) -> Result<String>,
+    run: suspend (String, JSONObject) -> String,
+    limitNote: String = "Tool step limit reached. Last result:\n",
+    maxSteps: Int = 10
+): Result<String> {
     val sys = (h.firstOrNull { it.role == "system" }?.text ?: "") + "\n\n" + toolsPrompt()
     val msgs = ArrayList<Msg>()
     msgs.add(Msg("system", sys)); msgs.addAll(h.filter { it.role != "system" })
     val used = ArrayList<String>()
     var last = ""
-    for (step in 1..6) {
+    for (step in 1..maxSteps) {
         val res = call(msgs)
         val txt = res.getOrElse { return res }
-        val j = parseToolCall(txt) ?: return Result.success((if (used.isNotEmpty()) "🧰 " + used.joinToString(" → ") + "\n\n" else "") + txt)
-        val name = j.optString("tool")
-        used.add(name)
-        val out = runTool(act, name, j.optJSONObject("args") ?: JSONObject()).take(3000)
-        last = out
+        val calls = parseToolCalls(txt)
+        if (calls.isEmpty()) return Result.success((if (used.isNotEmpty()) "🧰 " + used.joinToString(" → ") + "\n\n" else "") + txt)
+        val blocks = StringBuilder()
+        for (cj in calls) {
+            val (name, args) = normalizeToolCall(cj)
+            used.add(name)
+            val out = runCatching { run(name, args) }.getOrElse { toolErrorText(it) }.take(3000)
+            last = out
+            blocks.append("[tool result: ").append(name).append("]\n").append(out).append("\n\n")
+        }
         msgs.add(Msg("assistant", txt))
-        msgs.add(Msg("user", "[tool result: $name]\n$out\n\nCall another tool if needed, otherwise give the final answer."))
+        msgs.add(Msg("user", blocks.toString() + "Call another tool if needed, otherwise give the final answer."))
     }
-    return Result.success("🧰 " + used.joinToString(" → ") + "\n\n" + t("وصلتُ إلى حد الأدوات دون إجابة نهائية. آخر نتيجة:\n", "Tool step limit reached. Last result:\n") + last.take(800))
+    return Result.success("🧰 " + used.joinToString(" → ") + "\n\n" + limitNote + last.take(800))
+}
+
+/** Lets any model use the app's tools: it asks for a tool in JSON, the app runs it, and the result goes back (max 10 steps). */
+suspend fun toolLoop(act: MainActivity, h: List<Msg>, call: suspend (List<Msg>) -> Result<String>): Result<String> {
+    runCatching { Mcp.ensureLoaded() }
+    return toolLoopWith(h, call, { name, args -> runTool(act, name, args) },
+        t("وصلتُ إلى حد الأدوات دون إجابة نهائية. آخر نتيجة:\n", "Tool step limit reached. Last result:\n"))
 }

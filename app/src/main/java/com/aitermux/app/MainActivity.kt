@@ -81,7 +81,10 @@ class MainActivity : ComponentActivity() {
     /** Auto-start Ollama (optional) and auto-discover servers on saved hosts. */
     private suspend fun discover() {
         runCatching { Store.dedupe() }
+        runCatching { autoSeedModels() }
+        runCatching { ensureArtexSkill(); ensurePentestSkill(); ensureBuiltinSkills() }
         runCatching { ensureFreeLlmApi(this@MainActivity) }
+        lifecycleScope.launch { runCatching { importBundledLibrary(this@MainActivity) } }
         lifecycleScope.launch {
             runCatching { initSetup(this@MainActivity) }
             if (Store.autoSetupAll) {
@@ -89,6 +92,7 @@ class MainActivity : ComponentActivity() {
                 runCatching { startAllRecipes(this@MainActivity) }
                 runCatching { installAllCli(this@MainActivity) }
                 runCatching { linkAll(this@MainActivity) }
+                runCatching { autoBootstrap(this@MainActivity) }
             }
         }
         // Essential providers (FreeLLMAPI by default) are started through Termux right away; the rest start only when used.

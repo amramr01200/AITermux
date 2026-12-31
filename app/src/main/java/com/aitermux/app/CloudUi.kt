@@ -46,7 +46,7 @@ import kotlinx.coroutines.*
             if (r.notes.isNotBlank()) G(r.notes, 11)
             Row {
                 TextButton({ Store.appScope.launch { setDiag(runRecipe(act, r, "install")) } }) { Text(t("تثبيت", "Install"), color = Gold) }
-                TextButton({ Store.appScope.launch { setDiag(t("جارٍ التشغيل…", "Starting…")); setDiag(runRecipe(act, r, "start")) } }) { Text(t("تشغيل", "Start"), color = Gold) }
+                TextButton({ Store.appScope.launch { setDiag(if (r.start.isBlank()) t("جارٍ الفحص والتثبيت…", "Checking and installing…") else t("جارٍ التشغيل…", "Starting…")); setDiag(runRecipe(act, r, "start")) } }) { Text(t("تشغيل", "Start"), color = Gold) }
                 TextButton({ Store.appScope.launch { setDiag(runRecipe(act, r, "check")) } }) { Text(t("فحص", "Check"), color = Gold) }
                 TextButton({ Store.recipes.remove(r); Store.saveRecipes() }) { Text("🗑", color = Gold) }
             }
@@ -54,7 +54,7 @@ import kotlinx.coroutines.*
     }
     Row {
         TextButton({
-            val add = (reRecipes() + raptorRecipe() + moreRecipes()).filter { n -> Store.recipes.none { it.name == n.name } }
+            val add = (reRecipes() + raptorRecipe() + moreRecipes() + secRecipes()).filter { n -> Store.recipes.none { it.name == n.name } }
             Store.recipes.addAll(add); Store.saveRecipes()
             Toast.makeText(act, "+" + add.size, Toast.LENGTH_SHORT).show()
         }) { Text(t("أدوات جاهزة (هندسة عكسية، DS-Bot)", "Ready tools (reverse-eng., DS-Bot)"), color = Gold) }
@@ -91,6 +91,7 @@ import kotlinx.coroutines.*
             runCatching { act.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://supabase.com/dashboard/project/$ref/sql/new"))) }
         }
         GBtn(t("إنشاء حساب", "Sign up")) { keep(); Store.appScope.launch { setDiag(t("جارٍ…", "Working…")); setDiag(sbAuth(email.trim(), pass, true)) } }
+        GBtn(t("إنشاء حساب تلقائياً بالبريد المؤقت (مهمل)", "Auto sign-up via the temporary inbox (mohmol)")) { keep(); Store.appScope.launch { setDiag(t("جارٍ إنشاء الحساب وانتظار رسالة التأكيد… (أبقِ شاشة البريد المؤقت مفتوحة)", "Creating the account and waiting for the confirmation e-mail… (keep the temp-inbox screen open)")); setDiag(sbSignupWithMail(act)) } }
         GBtn(t("دخول", "Sign in")) { keep(); Store.appScope.launch { setDiag(t("جارٍ…", "Working…")); setDiag(sbAuth(email.trim(), pass, false)) } }
         GBtn(t("مزامنة الآن", "Sync now")) { keep(); Store.appScope.launch { setDiag(t("جارٍ المزامنة…", "Syncing…")); setDiag(sbSync()) } }
     }
@@ -120,11 +121,12 @@ import kotlinx.coroutines.*
         listOf(t("الاسم", "Name") to (if (preset.isNotBlank()) "ds-bot" else ""), "URL" to preset, t("الرمز (Bearer token)", "Token (Bearer)") to ""),
         { v ->
             addMcp = false
-            if (v[0].isNotBlank() && v[1].startsWith("http")) {
+            val u = normalizeMcpUrl(v[1])
+            if (v[0].isNotBlank() && u != null) {
                 Store.mcpServers.removeAll { it.startsWith(v[0].trim() + "\t") }
-                Store.mcpServers.add(v[0].trim().replace('\t', ' ') + "\t" + v[1].trim() + "\t" + v[2].trim()); Store.saveRecipes()
+                Store.mcpServers.add(v[0].trim().replace('\t', ' ') + "\t" + u + "\t" + v[2].trim()); Store.saveRecipes()
                 Store.appScope.launch { setDiag(Mcp.refresh(v[0].trim())) }
-            }
+            } else Toast.makeText(act, t("رابط غير صالح — أدخل http://host:port/path", "Invalid URL — enter http://host:port/path"), Toast.LENGTH_LONG).show()
         }, { addMcp = false })
     G(t("أدوات النماذج وخوادم MCP", "Model tools & MCP servers"), 17, true, Gold, Modifier.padding(top = 16.dp))
     G(t("عند التفعيل يستطيع أي نموذج استدعاء أدوات التطبيق (أوامر Termux، الوصفات، الملفات، الذاكرة، توجيه مهمة لنموذج آخر، المتحكم، وأدوات MCP). في المساعد 🤖 تعمل دائماً. الأوامر الخطرة تحتاج موافقتك.", "When on, any model can call the app's tools (Termux commands, recipes, files, memory, delegating to another model, the controller and MCP tools). Always on in the 🤖 assistant. Risky commands need your approval."), 12)

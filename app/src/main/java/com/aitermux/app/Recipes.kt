@@ -42,12 +42,15 @@ fun logCmd(cmd: String, code: Int, out: String) {
 
 /** Runs one step of a recipe. A command starting with "ubuntu:" runs inside proot Ubuntu. */
 suspend fun runRecipe(act: MainActivity, r: Recipe, what: String): String {
-    var cmd = when (what) { "install" -> r.install; "start" -> r.start; else -> r.check }
-    if (cmd.isBlank()) return t("لا يوجد أمر لهذه الخطوة", "No command for this step")
+    val raw = when (what) { "install" -> r.install; "start" -> r.start; else -> r.check }
+    // CLI-only tools have no start command: asking to "start" one checks it instead (and installs it when missing).
+    val cliOnly = what == "start" && r.start.isBlank()
+    var cmd = if (raw.isNotBlank()) raw else Boot.stepCommand(r, what)
+    if (cmd.isBlank()) return "✓ ${r.name}: " + t("أداة سطر أوامر — لا يوجد ما يُشغَّل", "CLI tool — nothing to start")
     if (!allowCmd(cmd)) return t("أُلغي", "Cancelled")
     val inUbuntu = cmd.startsWith("ubuntu:")
     if (inUbuntu) cmd = cmd.removePrefix("ubuntu:").trim()
-    if (what == "start") {
+    if (what == "start" && !cliOnly) {
         if (r.port > 0 && withContext(Dispatchers.IO) { Api.aliveUrl("http://127.0.0.1:${r.port}") }) return "✓ ${r.name} :${r.port} (" + t("يعمل بالفعل", "already running") + ")"
         val x = Termux.execWait(act, detached(cmd), 30000)
         if (x == null) { logCmd(cmd, -1, "no reply"); return "✗ " + t("لا رد من Termux", "No reply from Termux") }
@@ -62,6 +65,11 @@ suspend fun runRecipe(act: MainActivity, r: Recipe, what: String): String {
              else Termux.execWait(act, if (inUbuntu) Termux.ub(cmd) else cmd, 60000)
     if (x == null) { logCmd(cmd, -1, "no reply"); return "✗ " + t("لا رد من Termux", "No reply from Termux") }
     logCmd(cmd, x.first, x.second.takeLast(160))
+    if (cliOnly) {
+        if (x.first == 0) return "✓ ${r.name}: " + t("جاهزة (أداة سطر أوامر)", "ready (CLI tool)") + (if (x.second.isNotBlank()) "\n" + x.second.takeLast(200) else "")
+        if (r.install.isNotBlank()) return runRecipe(act, r, "install")
+        return "✗ ${r.name}: " + t("غير مثبّتة", "not installed")
+    }
     return if (what == "check") (if (x.first == 0) "✓ " + t("جاهزة", "ready") else "✗ " + t("غير مثبّتة", "not installed"))
     else (if (x.first == 0) "✓ " else "✗ ") + r.name + (if (x.first != 0) "\n" + x.second.takeLast(200) else "")
 }
@@ -72,7 +80,10 @@ fun moreRecipes(): List<Recipe> = listOf(
         t("يعطي النماذج وصولاً لقراءة يوتيوب وGitHub وReddit وRSS وغيرها (CLI باسم agent-reach، يستخدمه المساعد عبر أداة تنفيذ الأوامر). يمكن تشغيل «agent-reach install --env=auto --safe» يدوياً بدل ذلك لو أردت ألا يُنصِّب حزم نظام إضافية بنفسه.", "Gives models internet access to YouTube, GitHub, Reddit, RSS and more (CLI 'agent-reach', used by the assistant through the command tool). You can run 'agent-reach install --env=auto --safe' manually instead if you don't want it to install further system packages on its own.")),
     Recipe(uid(), "n8n", "pkg install -y nodejs git && npm install -g n8n",
         "nohup n8n start > ~/n8n.log 2>&1 &", 5678, "command -v n8n",
-        t("منصة أتمتة سير عمل كاملة (تشبه Zapier)، بواجهة ويب ومنفذها 5678. ثقيلة نسبياً على الهاتف.", "Full workflow-automation platform (like Zapier), with a web UI on port 5678. Fairly heavy on a phone."))
+        t("منصة أتمتة سير عمل كاملة (تشبه Zapier)، بواجهة ويب ومنفذها 5678. ثقيلة نسبياً على الهاتف.", "Full workflow-automation platform (like Zapier), with a web UI on port 5678. Fairly heavy on a phone.")),
+    Recipe(uid(), SAQL_RECIPE_NAME, SAQL_INSTALL, SAQL_START, SAQL_PORT, SAQL_CHECK,
+        t("متاجر ثلاثية الأبعاد تُكتب بـ C++ وتُعرض حيّاً بـ WebGL 2 (Pythonation/saql-3d-stores). بعد التثبيت افتح http://127.0.0.1:8000، واكتب /plu saql في الدردشة.",
+            "3D stores written in C++ and shown live with WebGL 2 (Pythonation/saql-3d-stores). After install open http://127.0.0.1:8000, and type /plu saql in chat."))
 )
 
 /** Reverse-engineering / analysis tools (use them only on apps and files you own or are allowed to analyse). */

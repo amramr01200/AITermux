@@ -78,3 +78,12 @@ object Mcp {
 
     fun toolListForPrompt(): String = servers().flatMap { s -> (tools[s.first] ?: emptyList()).map { s.first + ":" + it.name + " — " + it.desc.take(100).replace('\n', ' ') + " schema=" + it.schema.take(160) } }.take(40).joinToString("\n")
 }
+
+/** Repairs a hand-typed MCP URL: adds the missing h in "ttp://", adds http:// when absent; null when unusable. */
+fun normalizeMcpUrl(raw: String): String? {
+    var s = raw.trim()
+    if (s.isEmpty()) return null
+    if (s.startsWith("ttp://", ignoreCase = true)) s = "h" + s
+    if (!s.contains("://")) s = "http://" + s
+    return if (Regex("^https?://[A-Za-z0-9.\\-]+(:\\d{1,5})?(/\\S*)?$").matches(s)) s else null
+}

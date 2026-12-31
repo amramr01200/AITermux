@@ -4,6 +4,9 @@ import android.content.Intent
 import android.net.Uri
 import android.widget.Toast
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -18,6 +21,10 @@ import kotlinx.coroutines.*
     var pass by remember { mutableStateOf(Store.tokens["fl_pass"] ?: "") }
     var omni by remember { mutableStateOf(Store.tokens["omni_token"] ?: "") }
     var addItem by remember { mutableStateOf(false) }
+    var bootLogOpen by remember { mutableStateOf(false) }
+    var bootSaved by remember { mutableStateOf("") }
+    var bootRev by remember { mutableStateOf(0) }
+    val bootLines = remember(bootRev) { BootLog.lines.toList() }
     if (addItem) Ask(t("إضافة أداة أو سكربت إلى التجهيز", "Add a tool or script to the setup"),
         listOf(t("الاسم", "Name") to "", t("أمر التثبيت", "Install command") to "", t("أمر الفحص (اختياري)", "Check command (optional)") to ""),
         { v ->
@@ -34,12 +41,68 @@ import kotlinx.coroutines.*
         G(t("تلقائي بالكامل: تثبيت وجلب وتشغيل كل شيء عند فتح التطبيق", "Fully automatic: install, fetch and start everything on app launch"), 13, modifier = Modifier.weight(1f))
         Switch(Store.autoSetupAll, { Store.autoSetupAll = it; Store.saveSetup() }, colors = SwitchDefaults.colors(checkedTrackColor = Gold, checkedThumbColor = Color.Black))
     }
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        G(t("تهيئة تلقائية كاملة: تثبيت أدوات الهندسة العكسية والأمان وKali وتشغيل النماذج والخدمات وإنشاء مساحة سحابية عند كل تشغيل", "Full auto-bootstrap: install reverse-engineering, security and Kali tools, start models and services, create a cloud space on every launch"), 13, modifier = Modifier.weight(1f))
+        Switch(Store.autoBoot, { Store.autoBoot = it; Store.autoBootOn = it; Store.saveRecipes() }, colors = SwitchDefaults.colors(checkedTrackColor = Gold, checkedThumbColor = Color.Black))
+    }
     GBtn(t("نفّذ الآن (تثبيت + جلب + تشغيل)", "Run now (install + fetch + start)"), Modifier.padding(top = 4.dp)) {
         Store.appScope.launch {
             setDiag(t("جارٍ التنفيذ الكامل…", "Running the full pipeline…"))
             runSetup(act, "missing"); installBugHunter(act); fetchTermuxTools(act); startAllRecipes(act)
-            setDiag(t("اكتمل. راجع حالة المزودين والوصفات.", "Done. Check providers status and recipes."))
+            setDiag(autoBootstrap(act, true).also { bootRev++ }.lines().takeLast(40).joinToString("\n"))
         }
+    }
+    GBtn(t("شغّل التهيئة التلقائية الآن (أدوات + Kali + نماذج + مساحة سحابية)", "Run the auto-bootstrap now (tools + Kali + models + cloud space)"), Modifier.padding(top = 4.dp)) {
+        Store.appScope.launch {
+            setDiag(t("جارٍ التهيئة التلقائية… قد تستغرق دقائق في أول مرة", "Auto-bootstrap running… may take minutes the first time"))
+            autoBootstrap(act, true).also { bootRev++ }
+            setDiag(t("انتهت التهيئة التلقائية. اضغط «عرض السجل الكامل» للتفاصيل.", "Auto-bootstrap finished. Press “Show full log” for details."))
+        }
+    }
+    Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(top = 2.dp)) {
+        TextButton({
+            Store.appScope.launch {
+                setDiag(t("جارٍ إعادة تشغيل التهيئة التلقائية من الصفر…", "Re-running the auto-bootstrap from scratch…"))
+                BootLog.clear()
+                autoBootstrap(act, true).also { bootRev++ }
+                setDiag(t("انتهت إعادة التهيئة التلقائية — اضغط «عرض السجل الكامل».", "Auto-bootstrap re-run finished — press “Show full log”."))
+            }
+        }) { Text(t("🔁 إعادة تشغيل التهيئة التلقائية", "🔁 Re-run the auto-bootstrap"), color = Gold) }
+        TextButton({ bootLogOpen = true }) { Text(t("📜 عرض السجل الكامل", "📜 Show full log"), color = Gold) }
+        TextButton({
+            val (f, pub) = saveBootLogFile(act)
+            val p = if (pub.isNotBlank()) pub else f.absolutePath
+            bootSaved = t("✓ حُفظ السجل في: ", "✓ Log saved to: ") + p
+            setDiag(bootSaved)
+        }) { Text(t("💾 حفظ السجل", "💾 Save log"), color = Gold) }
+    }
+    if (bootLines.isNotEmpty()) {
+        G(t("آخر تهيئة تلقائية (آخر 12 سطرًا):", "Last auto-bootstrap (last 12 lines):"), 12, true, Gold, Modifier.padding(top = 6.dp))
+        bootLines.takeLast(12).forEach { G(it, 11) }
+    }
+    if (bootLogOpen) {
+        AlertDialog(onDismissRequest = { bootLogOpen = false }, containerColor = Sf,
+            title = { G(t("سجل التهيئة التلقائية الكامل (", "Full auto-bootstrap log (") + bootLines.size + ")", 17, true, Gold) },
+            text = {
+                Column {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        TextButton({
+                            val (f, pub) = saveBootLogFile(act)
+                            val p = if (pub.isNotBlank()) pub else f.absolutePath
+                            bootSaved = t("✓ حُفظ السجل في: ", "✓ Log saved to: ") + p
+                        }) { Text(t("💾 حفظ في التخزين", "💾 Save to storage"), color = Gold) }
+                        TextButton({ shareBootLog(act) }) { Text(t("📤 مشاركة", "📤 Share"), color = Gold) }
+                    }
+                    if (bootSaved.isNotBlank()) G(bootSaved, 11, color = Gold, modifier = Modifier.padding(bottom = 4.dp))
+                    if (bootLines.isEmpty()) G(t("السجل فارغ — شغّل التهيئة التلقائية أولًا.", "The log is empty — run the auto-bootstrap first."), 13)
+                    else SelectionContainer {
+                        Column(Modifier.fillMaxWidth().heightIn(max = 420.dp).verticalScroll(rememberScrollState())) {
+                            bootLines.toList().forEach { G(it, 12) }
+                        }
+                    }
+                }
+            },
+            confirmButton = { TextButton({ bootLogOpen = false }) { Text(t("إغلاق", "Close"), color = Gold) } })
     }
     val okN = Store.setup.values.count { it.startsWith("ok") }
     val failN = Store.setup.values.count { it.startsWith("fail") }

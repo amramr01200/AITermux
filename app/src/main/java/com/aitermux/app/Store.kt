@@ -51,6 +51,10 @@ object Store {
     var askSetup by mutableStateOf(false)
     var setupRunning by mutableStateOf(false)
     var autoSetupAll by mutableStateOf(true)
+    var autoBoot by mutableStateOf(true)
+    @Volatile var autoBootOn = true
+    /** Which shell runs commands: "auto" (Termux if installed, else the app's built-in environment), "builtin", or "external". */
+    var envMode by mutableStateOf("auto")
     var fetchedToolsOnce by mutableStateOf(false)
     val recipes = mutableStateListOf<Recipe>()
     val cmdLog = mutableStateListOf<String>()
@@ -80,7 +84,7 @@ object Store {
     fun saveRecipes() {
         val a = JSONArray()
         for (r in recipes) a.put(JSONObject().put("id", r.id).put("name", r.name).put("install", r.install).put("start", r.start).put("port", r.port).put("check", r.check).put("notes", r.notes))
-        val s = JSONObject().put("autoAll", autoSetupAll).put("fetchedOnce", fetchedToolsOnce).put("autonomy", autonomy).put("recipes", a).put("log", JSONArray(cmdLog.toList()))
+        val s = JSONObject().put("autoAll", autoSetupAll).put("autoBoot", autoBoot).put("fetchedOnce", fetchedToolsOnce).put("autonomy", autonomy).put("recipes", a).put("log", JSONArray(cmdLog.toList()))
             .put("tasks", JSONObject(taskStats.toMap())).put("notes", JSONArray(notes.toList())).put("mcp", JSONArray(mcpServers.toList())).put("plugins", JSONArray(plugins.toList())).put("slash", JSONObject(slashCmds.toMap())).put("todos", JSONArray(todos.toList())).put("inv", inventory).put("autoOn", autoOn).put("freeOnly", routerFreeOnly).toString(2)
         io.execute { runCatching { recipesFile().writeText(s) } }
     }
@@ -92,6 +96,8 @@ object Store {
                 val o = JSONObject(file.readText())
                 autonomy = o.optString("autonomy", "risky")
                 autoSetupAll = o.optBoolean("autoAll", true)
+                autoBoot = o.optBoolean("autoBoot", true)
+                autoBootOn = autoBoot
                 fetchedToolsOnce = o.optBoolean("fetchedOnce")
                 autoOn = o.optBoolean("autoOn"); routerFreeOnly = o.optBoolean("freeOnly", true)
                 inventory = o.optString("inv")
@@ -113,7 +119,7 @@ object Store {
     /** The Termux setup state lives in its own file, apart from the library. */
     fun saveSetup() {
         val s = JSONObject().put("asked", setupAsked).put("items", JSONObject(setup.toMap())).put("bundles", JSONObject(bundles.toMap()))
-            .put("custom", JSONArray(setupCustom.toList())).toString(2)
+            .put("custom", JSONArray(setupCustom.toList())).put("envMode", envMode).toString(2)
         io.execute { runCatching { setupFile().writeText(s) } }
     }
 
@@ -126,6 +132,7 @@ object Store {
                 o.optJSONObject("items")?.let { m -> for (k in m.keys()) setup[k] = m.getString(k) }
                 o.optJSONObject("bundles")?.let { m -> for (k in m.keys()) bundles[k] = m.getString(k) }
                 o.optJSONArray("custom")?.let { a -> for (i in 0 until a.length()) setupCustom.add(a.getString(i)) }
+                envMode = o.optString("envMode", "auto")
             }
         }
     }
@@ -188,6 +195,8 @@ object Store {
         screenLocalOnly = tokens["screen_local"] == "1"
         toolsOn = tokens["tools_on"] == "1"
         autoLearn = tokens["auto_learn"] != "0"
+        // Create global Compose state here (main thread, before any composition) so it is never created inside a snapshot.
+        runCatching { TempMail.address.value }
     }
 
     private fun provJson(p: Prov) = JSONObject().put("id", p.id).put("name", p.name).put("url", p.url)

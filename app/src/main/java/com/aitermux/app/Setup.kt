@@ -101,6 +101,14 @@ suspend fun runSetup(act: MainActivity, mode: String) {
     Store.setupRunning = true
     Bg.begin(act.applicationContext)
     try {
+        if (Env.useBuiltin(act)) {
+            runCatching { Env.ensure(act) }
+            Store.setup["env:builtin"] = "ok|builtin"
+            Store.setupAsked = true
+            Store.saveSetup()
+            Notif.ready(act.applicationContext, t("البيئة الداخلية جاهزة", "Built-in environment ready"), t("تجهيز Termux", "Termux setup"))
+            return
+        }
         val b64 = android.util.Base64.encodeToString(setupScript().toByteArray(), android.util.Base64.NO_WRAP)
         val w = Termux.execWait(act, "mkdir -p ~/.aitermux && echo $b64 | base64 -d > ~/.aitermux/setup.sh", 60000)
         if (w == null || w.first != 0) {
@@ -120,6 +128,7 @@ suspend fun runSetup(act: MainActivity, mode: String) {
 
 /** Called at startup: resumes progress tracking, or offers the first-run setup. */
 suspend fun initSetup(act: MainActivity) {
+    if (Env.useBuiltin(act)) { runCatching { Env.ensure(act) }; Store.setupAsked = true; Store.saveSetup(); return }
     val r = Termux.execWait(act, "if [ -f ~/.aitermux/done ]; then echo DONE; cat ~/.aitermux/status.tsv 2>/dev/null; elif [ -f ~/.aitermux/status.tsv.new ]; then echo RUN; cat ~/.aitermux/status.tsv.new; else echo NONE; fi", 30000) ?: return
     val lines = r.second.lines()
     when (lines.firstOrNull()?.trim()) {

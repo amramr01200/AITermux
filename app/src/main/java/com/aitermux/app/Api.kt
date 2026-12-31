@@ -194,8 +194,23 @@ object Termux {
     const val START_FREE_DASH = "cd ~/freellmapi && nohup npm run dev -w client > ~/freellmapi-client.log 2>&1 &"
     const val START = "pgrep -x ollama >/dev/null || (nohup ollama serve >/dev/null 2>&1 &)"
 
-    /** Runs a command in Termux and reports (exitCode, output) back. Returns false if Termux can't be reached. */
-    fun exec(c: Context, cmd: String, done: (Int, String) -> Unit): Boolean = runCatching {
+    /** True when the external Termux app is installed on this phone at all. */
+    fun installed(c: Context): Boolean = runCatching { c.packageManager.getPackageInfo("com.termux", 0); true }.getOrDefault(false)
+
+    /** Runs a command (in Termux, or in the app's own built-in environment when that one is active). */
+    fun exec(c: Context, cmd: String, done: (Int, String) -> Unit): Boolean {
+        if (Env.useBuiltin(c)) {
+            Thread {
+                val r = kotlinx.coroutines.runBlocking { Env.exec(c, cmd, 600000) }
+                done(r?.first ?: -1, r?.second ?: "")
+            }.start()
+            return true
+        }
+        return execExt(c, cmd, done)
+    }
+
+    /** Runs a command in the external Termux app and reports (exitCode, output) back. Returns false if Termux can't be reached. */
+    private fun execExt(c: Context, cmd: String, done: (Int, String) -> Unit): Boolean = runCatching {
         val action = "com.aitermux.RESULT." + uid()
         val rcv = object : BroadcastReceiver() {
             override fun onReceive(ctx: Context, i: Intent) {
@@ -216,13 +231,15 @@ object Termux {
         c.startForegroundService(i); true
     }.getOrDefault(false)
 
-    suspend fun execWait(c: Context, cmd: String, timeoutMs: Long = 60000): Pair<Int, String>? =
-        withTimeoutOrNull(timeoutMs) {
+    suspend fun execWait(c: Context, cmd: String, timeoutMs: Long = 60000): Pair<Int, String>? {
+        if (Env.useBuiltin(c)) return Env.exec(c, cmd, timeoutMs)
+        return withTimeoutOrNull(timeoutMs) {
             suspendCancellableCoroutine<Pair<Int, String>?> { cont ->
-                val ok = exec(c, cmd) { code, out -> if (cont.isActive) cont.resume(code to out) }
+                val ok = execExt(c, cmd) { code, out -> if (cont.isActive) cont.resume(code to out) }
                 if (!ok && cont.isActive) cont.resume(null)
             }
         }
+    }
 
     /** Wraps a command so it runs inside Termux's Ubuntu (proot). */
     fun ub(cmd: String) = "proot-distro login ubuntu -- bash -c '" + cmd.replace("'", "'\\''") + "'"
@@ -255,7 +272,9 @@ object Termux {
             "$env claude --model $m -p \"\$(echo $b64 | base64 -d)\" 2>&1'"
     }
 
-    fun run(c: Context, cmd: String): Boolean = runCatching {
+    fun run(c: Context, cmd: String): Boolean = if (Env.useBuiltin(c)) Env.spawn(c, cmd) else runExt(c, cmd)
+
+    private fun runExt(c: Context, cmd: String): Boolean = runCatching {
         val i = Intent().setClassName("com.termux", "com.termux.app.RunCommandService")
             .setAction("com.termux.RUN_COMMAND")
             .putExtra("com.termux.RUN_COMMAND_PATH", "/data/data/com.termux/files/usr/bin/bash")

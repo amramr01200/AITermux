@@ -157,3 +157,45 @@ create policy "own stats" on public.model_stats for all using (auth.uid() = user
 drop policy if exists "own memory" on public.memory;
 create policy "own memory" on public.memory for all using (auth.uid() = user_id) with check (auth.uid() = user_id);
 """.trimIndent()
+
+/** Creates a Supabase account with the mohmol.org temporary address, then waits for its confirmation e-mail and signs in. */
+suspend fun sbSignupWithMail(act: MainActivity): String = withContext(Dispatchers.IO) {
+    val mail = TempMail.address.value.ifBlank { Store.tokens["mail_address"] ?: "" }.trim()
+    if (mail.isBlank() || "@" !in mail) return@withContext "✗ " + t("افتح شاشة «البريد المؤقت» وأنشئ عنواناً أولاً ثم أعد المحاولة", "Open the “Temp inbox” screen and create an address first, then retry")
+    val pass = Store.tokens["sb_mail_pass"]?.takeIf { it.length >= 10 } ?: (uid() + uid().uppercase() + "Aa1!")
+    Store.tokens["sb_mail_pass"] = pass
+    Store.tokens["sb_email"] = mail
+    Store.save()
+    val reg = sbAuth(mail, pass, true)
+    if (reg.startsWith("✗")) return@withContext reg
+    val linkRx = Regex("https?://[^\\s\"'<>)\\]]+")
+    for (i in 1..20) {
+        delay(3000)
+        val l = linkRx.findAll(TempMail.pageText.value).map { it.value.trimEnd('.', ',') }
+            .firstOrNull { ("verify" in it || "confirm" in it || "token=" in it) && "mohmol.org" !in it } ?: continue
+        runCatching { Api.call("GET", l) }
+        val login = sbAuth(mail, pass, false)
+        return@withContext if (login.startsWith("✓")) "✓ " + t("أُنشئ الحساب وتأكّد البريد ودخلت تلقائياً: ", "Account created, e-mail confirmed and signed in automatically: ") + mail
+        else login + "\n" + t("(افتح الرابط يدوياً إن لم ينجح الدخول: ", "(open the link manually if sign-in fails: ") + l + ")"
+    }
+    "✓ " + t("أُنشئ الحساب: ", "Account created: ") + mail + " / " + pass + "\n" +
+        t("لم تصل رسالة التأكيد خلال دقيقة؛ إن كان التأكيد مطلوباً فانتظرها في شاشة البريد المؤقت ثم أعد المحاولة.", "No confirmation e-mail within a minute; if confirmation is required, wait for it in the temp-inbox screen and retry.")
+}
+
+/** Searches GitHub for skill repositories and imports their SKILL.md files as plugins. */
+suspend fun learnSkillsFromGithub(query: String, limit: Int = 3): String = withContext(Dispatchers.IO) {
+    runCatching {
+        val q = java.net.URLEncoder.encode(query.trim(), "UTF-8")
+        val (c, b) = Api.callH("GET", "https://api.github.com/search/repositories?q=$q&sort=stars&per_page=${limit.coerceIn(1, 5)}",
+            mapOf("Accept" to "application/vnd.github+json", "User-Agent" to "AITermux"))
+        if (c !in 200..299) return@runCatching "✗ GitHub HTTP $c"
+        val arr = JSONObject(b).optJSONArray("items") ?: JSONArray()
+        val out = mutableListOf<String>()
+        for (i in 0 until arr.length()) {
+            val full = arr.getJSONObject(i).optString("full_name")
+            if (full.isBlank()) continue
+            out.add("• " + full + " → " + importSkillRepo(full))
+        }
+        if (out.isEmpty()) "✗ " + t("لا نتائج", "no results") else out.joinToString("\n")
+    }.getOrElse { "✗ " + (it.message ?: "") }
+}
