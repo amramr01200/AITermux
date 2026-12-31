@@ -79,7 +79,7 @@ suspend fun pentestFullTool(act: MainActivity, target: String): String = withCon
         sb.appendLine(ports)
         
         sb.appendLine("\n--- Step 4: Report ---")
-        val reportTitle = "pentest_$target_${System.currentTimeMillis()}"
+        val reportTitle = "pentest_${target}_${System.currentTimeMillis()}"
         val reportBody = sb.toString()
         reportSave(act, reportTitle, reportBody)
         

@@ -123,8 +123,8 @@ object ReverseEngineer {
             val cmd = """
                 cd $tempDir &&
                 ls classes*.dex 2>/dev/null | while read dex; do
-                    echo "=== $dex ===" &&
-                    strings "$dex" | grep -E 'class |interface |public |private |protected ' | head -20
+                    echo "=== ${'$'}dex ===" &&
+                    strings "${'$'}dex" | grep -E 'class |interface |public |private |protected ' | head -20
                 done
             """.trimIndent()
             val x = Termux.execWait(act, cmd, 120000)
@@ -150,8 +150,8 @@ object ReverseEngineer {
             val cmd = """
                 perms1=$(aapt dump permissions $apk1 2>/dev/null | sort)
                 perms2=$(aapt dump permissions $apk2 2>/dev/null | sort)
-                echo "Only in APK1:" && diff <(echo "$perms1") <(echo "$perms2") | grep "^<" | head -20
-                echo "Only in APK2:" && diff <(echo "$perms1") <(echo "$perms2") | grep "^>" | head -20
+                echo "Only in APK1:" && diff <(echo "${'$'}perms1") <(echo "${'$'}perms2") | grep "^<" | head -20
+                echo "Only in APK2:" && diff <(echo "${'$'}perms1") <(echo "${'$'}perms2") | grep "^>" | head -20
             """.trimIndent()
             val x = Termux.execWait(act, cmd, 60000)
             sb.appendLine(x?.second?.take(2000) ?: "Could not compare")
