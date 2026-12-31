@@ -112,6 +112,7 @@ object Router {
 
 /** Tries the best routes with smart failover and auto-recovery. */
 suspend fun autoCall(act: MainActivity, h: List<Msg>, imgs: List<String>, task: String, only: ((Route) -> Boolean)? = null): Result<String> {
+    val hx = Semsem.prepare(h)
     val cands = Router.candidates(task).let { c -> if (only == null) c else c.filter(only) }.take(10)
     
     if (cands.isEmpty()) return Result.failure<String>(Exception(t("لا توجد نماذج صالحة. أضف مزودين أو أوقف المجاني فقط.", "No usable model. Add providers or turn off Free only.")))
@@ -123,7 +124,7 @@ suspend fun autoCall(act: MainActivity, h: List<Msg>, imgs: List<String>, task: 
         if (r.p.id in exhaustedProviders) continue
         
         val t0 = System.currentTimeMillis()
-        val res = callRoute(act, r.p, r.m, h, imgs)
+        val res = callRoute(act, r.p, r.m, hx, imgs)
         val ms = System.currentTimeMillis() - t0
         
         Health.record(r.p, r.m, res)
