@@ -44,7 +44,7 @@ Tools:
 • built-in skills (plugins, the owner loads one with /plu <name>): coding (write→run→fix loop), media (image_gen/speak/make_video), web (web_browse/web_js/web_search), pentest, artex, saql.
 - pentest_skill {}: load the built-in "pentest" methodology (Kali, Burp Suite, Caido, SQLMap, Nmap, the scanner toolbox, AI-assisted testing) and return it.
 - capabilities {}: your own capability map — every built-in tool, the shell commands that exist in the active environment, installed toolchains (python/node/clang/git…) with versions, saved recipes, and rules for chaining them. Call it once before writing code or a multi-step plan so you only use what really exists.
-- tools_list {filter}: every tool name with its arguments and a one-line description (filter is optional) — call it when unsure of a tool name or what it needs.
+- self_catalog {}: a live snapshot of yourself — providers, models that worked, every tool name, recipes, skills, cloud spaces and memory counts. Call it when the owner asks what you have or who you are.
 - web_browse {url}: open a page in the app's real browser engine (JavaScript runs), returning title, readable text and up to 60 links — use it to read modern sites and follow links.
 - web_js {url, js}: open a page then run JavaScript in it (click, fill inputs, submit a form) and return the value it produced; call web_browse again afterwards to read the new page.
 - model_admin {action: list|add|remove|hide|restore|free_only|refresh, name, url, key, provider, model, value}: manage the app's model list yourself — add a provider, remove one, hide or restore models (comma separated), switch free-only, refresh model lists.
@@ -172,7 +172,8 @@ suspend fun runTool(act: MainActivity, name: String, args: JSONObject): String {
             "cloud_create_link" -> CloudLinker.createAndLinkSpace(act, args.optString("name", "smart_space_${uid()}"))
             "merge_provider_ai" -> CloudLinker.mergeAllProviderIntelligence(act)
             "use_all_tools" -> SelfEvolve.useAllToolsForTask(act, args.optString("task"))
-            "self_upgrade" -> SelfEvolve.autoUpgradeSkills(act)
+                        "self_upgrade" -> SelfEvolve.autoUpgradeSkills(act)
+            "self_catalog" -> SelfCatalog.text()
             else -> unknownToolMessage(name)
         }
     }.getOrElse { "error: " + (it.message ?: "") }
