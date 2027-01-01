@@ -243,5 +243,12 @@ internal suspend fun toolLoopWith(
         msgs.add(Msg("assistant", txt))
         msgs.add(Msg("user", blocks.toString() + "Call another tool if needed, otherwise give the final answer."))
     }
-    return Result.success("🧰 " + used.joinToString(" → ") + "\n\n" + limitNote + last.take(800))
+        return Result.success("🧰 " + used.joinToString(" → ") + "\n\n" + limitNote + last.take(800))
+}
+
+/** Lets any model use the app's tools: it asks for a tool in JSON, the app runs it, and the result goes back (max 10 steps). */
+suspend fun toolLoop(act: MainActivity, h: List<Msg>, call: suspend (List<Msg>) -> Result<String>): Result<String> {
+    runCatching { Mcp.ensureLoaded() }
+    return toolLoopWith(h, call, { name, args -> runTool(act, name, args) },
+        t("وصلتُ إلى حد الأدوات دون إجابة نهائية. آخر نتيجة:\n", "Tool step limit reached. Last result:\n"))
 }
