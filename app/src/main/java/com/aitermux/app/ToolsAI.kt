@@ -79,6 +79,11 @@ Tools:
 - merge_provider_ai {}: merge intelligence from all AI providers into the brain.
 - use_all_tools {task}: execute a task using ALL available tools, providers, and cloud intelligence.
 - self_upgrade {}: auto-upgrade skills from web sources (GitHub, Stack Overflow, documentation).
+- inferway_setup {key, base}: link the free Inferway API (1.5M tokens/day) — probes the candidate endpoints, keeps the one that answers, and registers its models.
+- inferway_status {}: whether Inferway is linked, its base URL and how many models work.
+- kaggle_tunnel_set {url}: paste the fresh Kaggle /v1 tunnel URL of this session — it is health-checked, registered as a provider and written into opencode.json in one step.
+- kaggle_tunnel_status {}: whether the stored Kaggle tunnel still answers, its latency and models.
+- opencode_sync {}: write Inferway and the Kaggle tunnel into opencode.json (the 1-click .bat equivalent).
 MCP tools available:
 """ + Mcp.toolListForPrompt().ifBlank { "(none connected)" } +
     """
@@ -203,6 +208,11 @@ suspend fun runTool(act: MainActivity, name: String, args: JSONObject): String {
             "use_all_tools" -> SelfEvolve.useAllToolsForTask(act, args.optString("task"))
             "self_upgrade" -> SelfEvolve.autoUpgradeSkills(act)
             "self_catalog" -> SelfCatalog.text()
+            "inferway_setup" -> Inferway.setup(act, args.optString("key"), args.optString("base"))
+            "inferway_status" -> Inferway.status()
+            "kaggle_tunnel_set" -> KaggleTunnel.set(act, args.optString("url"))
+            "kaggle_tunnel_status" -> KaggleTunnel.status(act)
+            "opencode_sync" -> KaggleTunnel.syncOpencode(act)
             else -> unknownToolMessage(name)
         }
     }.getOrElse { "error: " + (it.message ?: "") }
