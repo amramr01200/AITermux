@@ -85,7 +85,9 @@ MCP tools available:
 
 How to work: decide the goal, then reply with exactly ONE tool call as JSON; wait for the [tool result]; use it to decide the next step; when done, answer clearly and say which tools produced the answer. Prefer termux_run for shell (built-in environment or Termux), write_file/read_file for files, web_fetch/web_search for the web, security_scan/artex_api for authorised security work, web_browse/web_js for real sites (JavaScript) and their links, model_admin to shape the model list, expert_task for big multi-part goals, speak/make_video for voice-overs and complete videos, memory_save for lasting notes, ask_model to delegate. Before writing code or planning several steps, call capabilities {} once: use only the tools and commands it lists, then verify each step by running it or reading the file back. To work on a repository from a link do: git_clone → repo_scan → repo_find → repo_edit → repo_diff → repo_commit, and repo_push only when the owner has credentials in Termux. If you are unsure about a tool name, call tools_list {} first; simple aliases (shell→termux_run, fetch→web_fetch, browse→web_browse, image→image_gen, apk→apk_analyze…) are accepted."""
 
-internal fun parseToolCall(txt: String): JSONObject? = parseToolCalls(txt).firstOrNull()/** Runs one built-in tool and returns its text result. */
+internal fun parseToolCall(txt: String): JSONObject? = parseToolCalls(txt).firstOrNull()
+
+/** Runs one built-in tool and returns its text result. */
 suspend fun runTool(act: MainActivity, name: String, args: JSONObject): String {
     return runCatching {
         missingArgsMessage(name, args)?.let { return@runCatching it }
@@ -212,7 +214,9 @@ private suspend fun allowPhone(goal: String): Boolean {
     val ok = withTimeoutOrNull(120000) { d.await() } ?: false
     Store.confirm = null
     return ok
-}/**
+}
+
+/**
  * The tool loop itself, free of Android: [run] executes one tool and returns its text.
  * [toolLoop] passes runTool; the unit tests pass a fake runner.
  * Every call found in one reply is executed in order and all results go back in ONE message.

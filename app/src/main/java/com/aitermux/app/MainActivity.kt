@@ -82,11 +82,8 @@ class MainActivity : ComponentActivity() {
         runCatching { autoSeedModels() }
         runCatching { ensureArtexSkill(); ensurePentestSkill(); ensureBuiltinSkills() }
         runCatching { ensureFreeLlmApi(this@MainActivity) }
-        // NEW: register every free brain on the phone (FreeLLMAPI, OmniRoute, Ollama, Pollinations, OpenCode, Claude Code, Kilo)
         lifecycleScope.launch { runCatching { FreeModels.autoRegister(this@MainActivity) } }
-        // NEW: keep the cloud brain synced while the app is open (pull → merge → push)
         runCatching { CloudMesh.startAutoSync(this@MainActivity) }
-        // NEW: full provisioning once — installs everything, saves it to the library, writes a report
         lifecycleScope.launch { runCatching { Provision.ensure(this@MainActivity) } }
         lifecycleScope.launch { runCatching { importBundledLibrary(this@MainActivity) } }
         lifecycleScope.launch {

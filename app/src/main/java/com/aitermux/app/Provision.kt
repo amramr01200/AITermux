@@ -26,7 +26,6 @@ object Provision {
     private const val DONE = "prov_done"
     private const val LOG = "prov_log"
 
-    // ── الكتالوج ────────────────────────────────────────────────────────────────
     private fun pkg(name: String, group: String = "core", bin: String = name) =
         ProvItem("pkg:$name", name, "pkg", "command -v $bin", "pkg install -y $name", group)
 
@@ -48,7 +47,6 @@ object Provision {
         )
 
     val CATALOG: List<ProvItem> = listOf(
-        // ── أساسيات ──
         pkg("git"), pkg("curl"), pkg("wget"), pkg("jq"), pkg("tar"), pkg("unzip"), pkg("zip"),
         pkg("coreutils"), pkg("findutils"), pkg("less"), pkg("file"), pkg("tree"), pkg("ncdu"),
         pkg("ripgrep", "core", "rg"), pkg("fd"), pkg("fzf"), pkg("tmux"), pkg("htop"), pkg("rsync"),
@@ -56,22 +54,18 @@ object Provision {
         pkg("nano"), pkg("vim"), pkg("bat"), pkg("openssh", "core", "ssh"),
         pkg("termux-api"), pkg("git-lfs", "core", "git-lfs"),
 
-        // ── برمجة ──
         pkg("python"), pkg("nodejs", "dev", "node"), pkg("clang", "dev", "clang"),
         pkg("make", "dev", "make"), pkg("cmake", "dev", "cmake"), pkg("pkg-config", "dev", "pkg-config"),
         pkg("binutils", "dev", "ld"), pkg("golang", "dev", "go"), pkg("rust", "dev", "rustc"),
         pkg("sqlite", "dev", "sqlite3"), pkg("libxml2", "dev", "xml2-config"), pkg("libxslt", "dev", "xslt-config"),
 
-        // ── شبكات وأمن ──
         pkg("nmap", "sec"), pkg("sqlmap", "sec"), pkg("dnsutils", "sec", "dig"), pkg("whois", "sec"),
         pkg("net-tools", "sec", "netstat"), pkg("traceroute", "sec"), pkg("tcpdump", "sec"),
         pkg("socat", "sec"), pkg("netcat-openbsd", "sec", "nc"), pkg("hydra", "sec"), pkg("nikto", "sec"),
         pkg("proot-distro", "sec"),
 
-        // ── وسائط ──
         pkg("ffmpeg", "media"), pkg("imagemagick", "media", "convert"),
 
-        // ── بايثون ──
         pip("requests"), pip("httpx"), pip("beautifulsoup4", "python", "bs4"), pip("lxml"),
         pip("pandas"), pip("numpy"), pip("matplotlib"), pip("scikit-learn", "python", "sklearn"),
         pip("openai"), pip("anthropic"), pip("google-generativeai", "python", "google.generativeai"),
@@ -82,12 +76,10 @@ object Provision {
         pip("aider-chat", "ai", "aider"), pip("llm", "ai"),
         pip("duckduckgo-search", "ai", "duckduckgo_search"), pip("trafilatura"),
 
-        // ── node ──
         npm("typescript", "node", "tsc"), npm("ts-node", "node", "ts-node"), npm("nodemon", "node", "nodemon"),
         npm("pm2", "node", "pm2"), npm("axios"), npm("express"), npm("cheerio", "node", "cheerio"),
         npm("prettier", "node", "prettier"), npm("eslint", "node", "eslint"),
 
-        // ── وكلاء ذكاء مجانيون ──
         npm("@anthropic-ai/claude-code", "ai", "claude"),
         npm("opencode-ai", "ai", "opencode"),
         npm("@google/gemini-cli", "ai", "gemini"),
@@ -95,7 +87,6 @@ object Provision {
         npm("@kilocode/cli", "ai", "kilo"),
         pkg("ollama", "ai"),
 
-        // ── أدوات فحص (Go) ──
         go("github.com/projectdiscovery/nuclei/v3/cmd/nuclei", "nuclei"),
         go("github.com/projectdiscovery/httpx/cmd/httpx", "httpx"),
         go("github.com/projectdiscovery/subfinder/v2/cmd/subfinder", "subfinder"),
@@ -106,17 +97,14 @@ object Provision {
         go("github.com/ffuf/ffuf/v2", "ffuf")
     )
 
-    // ── الحالة ──────────────────────────────────────────────────────────────────
     fun state(): JSONObject = runCatching { JSONObject(Store.tokens[KEY] ?: "{}") }.getOrElse { JSONObject() }
     private fun saveState(o: JSONObject) { Store.tokens[KEY] = o.toString(); Store.save() }
     fun isDone(): Boolean = Store.tokens[DONE] == "1"
     fun markDone() { Store.tokens[DONE] = "1"; Store.save() }
     fun groups(): List<String> = CATALOG.map { it.group }.distinct()
     fun lastLog(): String = Store.tokens[LOG] ?: ""
-
     private fun log(s: String) { Store.tokens[LOG] = s.take(20000); Store.save() }
 
-    /** ملخص سريع للحالة. */
     fun status(): String {
         val st = state()
         val ok = CATALOG.count { st.optString(it.id) == "ok" }
@@ -136,10 +124,6 @@ object Provision {
         return sb.toString()
     }
 
-    /**
-     * التشغيل الكامل. [onlyGroups] فارغة = كل الكتالوج.
-     * يعيد التقرير النصي الكامل.
-     */
     suspend fun run(
         act: MainActivity,
         force: Boolean = false,
@@ -175,7 +159,6 @@ object Provision {
             ).append("\n\n")
         }
 
-        // 1) فحص الموجود
         onStep(t("فحص المثبّت مسبقاً…", "scanning what already exists…"))
         val checkScript = items.joinToString("\n") {
             "( ${it.check} ) >/dev/null 2>&1 && echo \"${it.id}=1\" || echo \"${it.id}=0\""
@@ -193,7 +176,6 @@ object Provision {
         val st = state()
         already.forEach { st.put(it.id, "ok") }
 
-        // 2) حزم Termux
         val pkgs = missing.filter { it.kind == "pkg" }.map { it.name }
         if (pkgs.isNotEmpty()) {
             onStep(t("تحديث فهارس الحزم…", "updating the package index…"))
@@ -209,7 +191,6 @@ object Provision {
             }
         }
 
-        // 3) بايثون
         val pips = missing.filter { it.kind == "pip" }.map { it.name }
         if (pips.isNotEmpty()) {
             val chunks = pips.chunked(6)
@@ -223,7 +204,6 @@ object Provision {
             }
         }
 
-        // 4) node
         val npms = missing.filter { it.kind == "npm" }.map { it.name }
         if (npms.isNotEmpty()) {
             val chunks = npms.chunked(4)
@@ -237,16 +217,14 @@ object Provision {
             }
         }
 
-        // 5) أدوات Go (واحداً واحداً — بطيئة)
         missing.filter { it.kind == "go" }.forEach { item ->
             onStep(t("تثبيت ", "installing ") + item.name)
             val r = runCatching { Termux.execWait(act, item.install, 900000) }.getOrNull()
-            val ok = r != null && r.first == 0 && "command -v" !in (r.second)
+            val ok = r != null && r.first == 0
             st.put(item.id, if (ok) "ok" else "fail")
             sb.append(if (ok) "✓ " else "✗ ").append("go: ").append(item.name).append("\n")
         }
 
-        // 6) تحقق نهائي
         onStep(t("تحقق نهائي…", "final verification…"))
         val now = HashSet<String>()
         runCatching { Termux.execWait(act, checkScript, 240000) }.getOrNull()?.second?.lines()?.forEach { line ->
@@ -258,7 +236,6 @@ object Provision {
         failItems.forEach { if (st.optString(it.id) != "ok") st.put(it.id, "fail") }
         saveState(st)
 
-        // 7) التقرير
         sb.append("\n══════════ ").append(t("التقرير النهائي", "Final report")).append(" ══════════\n")
         sb.append("✅ ").append(t("مثبّت ويعمل: ", "installed & working: ")).append(okItems.size).append("/").append(items.size).append("\n")
         sb.append("⏱ ").append(t("المدة: ", "duration: ")).append((System.currentTimeMillis() - t0) / 1000).append(t(" ثانية", "s")).append("\n")
@@ -272,7 +249,6 @@ object Provision {
             }
         }
 
-        // 8) المكتبة: وصفات دائمة فلا يُنزَّل شيء مرتين
         var added = 0
         okItems.filter { it.kind == "pkg" || it.kind == "go" }.forEach { item ->
             val nm = "pkg:" + item.name
@@ -288,12 +264,10 @@ object Provision {
         sb.append("\n📚 ").append(t("أُضيف إلى المكتبة: ", "added to the library: ")).append(added)
             .append(t(" وصفة دائمة", " permanent recipe(s)")).append("\n")
 
-        // 9) يفهم ما لديه
         onStep(t("جرد البيئة…", "inventorying the environment…"))
         runCatching { Store.inventory = scanInventory(act) }
         Memory.add(t("بيئة كاملة (تثبيت شامل)", "full environment (provisioning)"), sb.toString().take(1800), "provision")
 
-        // 10) يدمج: نماذج + دماغ
         if (register) {
             onStep(t("تسجيل النماذج المجانية…", "registering free models…"))
             val reg = runCatching { FreeModels.autoRegister(act) }.getOrElse { "✗ " + (it.message ?: "") }
@@ -309,7 +283,6 @@ object Provision {
         out
     }
 
-    /** يُشغَّل تلقائياً مرة واحدة عند أول تشغيل للتطبيق. */
     suspend fun ensure(act: MainActivity) {
         if (isDone()) return
         if (Store.tokens["prov_auto"] == "0") return
