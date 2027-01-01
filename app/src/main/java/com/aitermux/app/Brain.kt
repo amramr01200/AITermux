@@ -212,4 +212,5 @@ suspend fun autoSeedModels(): String = withContext(Dispatchers.IO) {
         TextButton({ Store.appScope.launch { setDiag(t("جارٍ المزامنة الشاملة…", "Syncing everything…")); setDiag(brainSyncAll()) } }) { Text(t("مزامنة الكل (رفع ثم دمج)", "Sync all (push then merge)"), color = Gold) }
         TextButton({ Store.appScope.launch { setDiag(t("جارٍ جلب النماذج تلقائياً…", "Seeding models automatically…")); setDiag(autoSeedModels()) } }) { Text(t("جلب النماذج تلقائياً", "Auto-add models"), color = Gold) }
     }
+    CloudBrainCards(act, setDiag)
 }
