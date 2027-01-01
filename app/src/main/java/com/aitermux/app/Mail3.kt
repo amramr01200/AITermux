@@ -36,7 +36,7 @@ object Mail3 {
         EMAIL.find(t)?.value?.let { pushAddr(it) }
     }
 
-    fun codes(): List<String> = Regex("\\b\\d{4,8}\\b").findAll(pageText.value).map { it.value }.distinct().takeLast(6).toList()
+    fun codes(): List<String> = Regex("\\b\\d{4,8}\\b").findAll(pageText.value).map { it.value }.distinct().toList().takeLast(6)
 
     fun links(): List<String> = Regex("https?://[^\\s\"'<>)\\]]+").findAll(pageText.value).map { it.value.trimEnd('.', ',') }
         .filter { "instanttempemail.com" !in it }.distinct().take(10).toList()
