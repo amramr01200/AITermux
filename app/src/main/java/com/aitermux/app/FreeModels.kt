@@ -35,7 +35,7 @@ object FreeModels {
 
     suspend fun cliStatus(act: MainActivity): String = withContext(Dispatchers.IO) {
         val x = Termux.execWait(act,
-            "for c in opencode claude kilo ollama node npm python3 git; do printf '%s=' \"$c\"; command -v $c >/dev/null 2>&1 && echo yes || echo no; done", 30000)
+            "for c in opencode claude kilo ollama node npm python3 git; do printf '%s=' \$c; command -v \$c >/dev/null 2>&1 && echo yes || echo no; done", 30000)
         val out = x?.second ?: return@withContext "✗ " + t("لا استجابة من الصدفة", "no shell reply")
         out.lines().filter { it.contains('=') }.joinToString("\n") { l -> (if (l.endsWith("yes")) "✓ " else "✗ ") + l.substringBefore('=') }
     }
