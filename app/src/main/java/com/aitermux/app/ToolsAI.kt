@@ -31,29 +31,16 @@ Tools:
 - raptor_scan {mode: scan|agentic, path}: run RAPTOR's security scanner (Semgrep, +LLM validation with "agentic") on a path you own or are authorised to test. Always confirmed by the owner; slow.
 - phone {goal}: operate the phone through the accessibility service (asks the owner first).
 - mcp {server, tool, args}: call a tool on a connected MCP server.
-- inbox_status {}: the mohmol.org temporary e-mail address on the inbox screen, with its likely verification codes, links and inbox text (the owner keeps that screen open).
-- inbox_clear {}: clear the captured inbox text.
-- mail_new {}: create a throwaway address on the second temp-mail service (Guerrilla Mail) and save its session.
-- mail_inbox {}: read that inbox over its API; returns the newest messages with likely verification codes and links.
-- mail_hub_new {}: create a throwaway address from whichever mail source answers (instanttempemail, mohmol, Guerrilla).
-- mail_hub_inbox {}: read every open inbox at once, with the likely verification codes and links.
-- mail_wait_code {pattern, timeout}: wait for a mail that matches a regex (default: a 4-8 digit code) and return the code or the confirmation link.
+- inbox_status {}: every temporary inbox (instanttempemail, mohmol, Guerrilla) with its address, likely verification codes, links and text.
+- inbox_clear {}: clear the captured inbox text of the web-based services.
+- mail_use {service: instant|mohmol|guerrilla}: switch which temporary-mail service the app uses.
+- mail_new {service}: create or open a temporary address on that service and return it.
+- mail_inbox {service}: read that service's newest messages with likely verification codes and links.
+- mail_wait_code {pattern, timeout}: wait until a verification code or confirmation link arrives (seconds, default 120).
 - cloud_signup {}: create a Supabase account with the captured temporary address, wait for the confirmation e-mail, confirm and sign in.
 - skill_learn {query}: search GitHub for skill repositories and import their SKILL.md files as plugins (increases your own skills).
 - security_scan {tool: nuclei|httpx|subfinder|katana|naabu|dnsx|tlsx|ffuf|amass|nmap|sqlmap, target, extra}: run an authorised open-source security scan (the owner confirms first; only on targets the owner owns or may test).
-- key_status {}: state of the saved API keys per provider (healthy / some exhausted / all exhausted) with the page to create a new key.
-- key_health {}: a real test of every provider key — dead, working, or needs a new one.
-- key_rotate {provider}: switch a provider to its next stored spare key, instantly.
-- renew_web {provider}: renew a dead key — prepares an account on a throwaway address and opens the provider's keys page so the new key is captured and saved automatically.
-- token_renew {provider}: renew one provider key (same flow as renew_web).
-- token_renew_all {}: check every provider and renew the exhausted ones.
-- free_models {}: register every free brain on the phone (FreeLLMAPI, OmniRoute, Ollama, Pollinations, OpenCode, Claude Code, Kilo) and refresh their model lists.
-- council {goal, task}: ask three different providers in parallel and merge their answers into one — use it for hard code or reasoning work.
-- brain_status {}: which cloud brain spaces are connected right now.
-- brain_mesh_sync {}: pull and merge from every space, then push the merged brain back (Supabase, jsonblob, GitHub, Kaggle).
-- kaggle_push {}: save the brain as a Kaggle dataset.
-- kaggle_pull {}: pull that dataset and merge it into the brain.
-- kaggle_status {}: check the Kaggle credentials.
+- key_status {}: the key vault — every provider's real state (healthy / key dead / needs credits / quota), its sign-up e-mail and the page to renew, plus the renewal history.
 - check_updates {}: compare GitHub's latest release of each security tool (nuclei, httpx, subfinder, katana, naabu, dnsx, ffuf, amass, sqlmap, tlsx) with the version installed in Termux; reports up-to-date / update available / not installed with links.
 - latest_releases {repos}: latest GitHub release tag, date, link and short notes for owner/name repos (comma separated; empty = the security toolbox).
 • built-in skills (plugins, the owner loads one with /plu <name>): coding (write→run→fix loop), media (image_gen/speak/make_video), web (web_browse/web_js/web_search), pentest, artex, saql.
@@ -74,4 +61,126 @@ Tools:
 - scope_set {domains}: set (comma separated) or clear (empty) the authorised scope; any security_scan or kali_run outside it is refused before confirmation.
 - sec_history {}: the last security-related commands from the app's log, with success marks — use it to write an accurate report.
 - report_save {title, body}: save a Markdown report under ~/reports (the owner confirms the write).
-- apk_analyze {path}: static review of an APK stored in the app's scan folder (path "~/scan/<name>.apk", or empty to list what is stored): binary manifest (permissions, exported components, debuggable/backup/cleartext flags), signing certificate, and DEX string findings (http endpoints, exposed keys, weak crypto patterns) ranked by severity. The
+- apk_analyze {path}: static review of an APK stored in the app's scan folder (path "~/scan/<name>.apk", or empty to list what is stored): binary manifest (permissions, exported components, debuggable/backup/cleartext flags), signing certificate, and DEX string findings (http endpoints, exposed keys, weak crypto patterns) ranked by severity. The owner imports the APK from Settings → APK analysis (file picker) first. Use it only on apps the owner owns or is authorised to review.
+- token_renew {provider}: renew one exhausted provider key for real — temp e-mail → sign-up → read the verification code → confirm → capture the new key → save it.
+- token_renew_all {}: check every provider and renew only the keys that are actually dead.
+- web_vuln_scan {target}: comprehensive web vulnerability analysis (XSS, SQLi, headers, endpoints).
+- web_vuln_quick {target, type: xss|sqli|headers}: quick vulnerability check.
+- web_vuln2 {target}: deeper HTTP-level check — security headers, cookie flags, CSRF tokens, reflected XSS, SQL error, open redirect, exposed files (.env, .git), tech fingerprint. Saves the report to memory.
+- cloud_link_all {}: link all cloud spaces and sync intelligence.
+- cloud_create_link {name}: create a new cloud space and auto-link it.
+- merge_provider_ai {}: merge intelligence from all AI providers into the brain.
+- use_all_tools {task}: execute a task using ALL available tools, providers, and cloud intelligence.
+- self_upgrade {}: auto-upgrade skills from web sources (GitHub, Stack Overflow, documentation).
+- brain_sync {}: the real cloud-brain sync — pull and merge from EVERY space (jsonblob, Supabase, GitHub, Kaggle) then push the merged copy back, with no data loss.
+- brain_spaces {action: list|add|remove, kind, name, ref, id}: manage the cloud-brain nodes (kind: jsonblob|supabase|github|kaggle).
+- kaggle_login {user, key, slug}: save Kaggle API credentials (or pass a whole kaggle.json as `key`).
+- kaggle_push {}; kaggle_pull {}: store / restore the brain as a private Kaggle dataset.
+- models_scan {}: detect the free AI CLIs installed in Termux (opencode, claude, kilo, ollama, codex, gemini), the local free servers (FreeLLMAPI, OmniRoute) and keyless cloud models, and add them as providers automatically.
+- council {task, prompt, n}: ask several providers in parallel, then have a judge model merge their answers into one; the result is saved to memory.
+- self_test {}: ping the top models for real and record what works, so the router stops guessing.
+- brain_ui {}: open the cloud-brain screen (mesh, mail, keys, models, scan).
+MCP tools available:
+""" + Mcp.toolListForPrompt().ifBlank { "(none connected)" } +
+    """
+
+How to work: decide the goal, then reply with exactly ONE tool call as JSON; wait for the [tool result]; use it to decide the next step; when done, answer clearly and say which tools produced the answer. Prefer termux_run for shell (built-in environment or Termux), write_file/read_file for files, web_fetch/web_search for the web, security_scan/artex_api for authorised security work, web_browse/web_js for real sites (JavaScript) and their links, model_admin to shape the model list, expert_task for big multi-part goals, speak/make_video for voice-overs and complete videos, memory_save for lasting notes, ask_model to delegate. Before writing code or planning several steps, call capabilities {} once: use only the tools and commands it lists, then verify each step by running it or reading the file back. To work on a repository from a link do: git_clone → repo_scan → repo_find → repo_edit → repo_diff → repo_commit, and repo_push only when the owner has credentials in Termux. If you are unsure about a tool name, call tools_list {} first; simple aliases (shell→termux_run, fetch→web_fetch, browse→web_browse, image→image_gen, apk→apk_analyze…) are accepted."""
+
+internal fun parseToolCall(txt: String): JSONObject? = parseToolCalls(txt).firstOrNull()
+
+/** Runs one built-in tool and returns its text result. */
+suspend fun runTool(act: MainActivity, name: String, args: JSONObject): String {
+    return runCatching {
+        missingArgsMessage(name, args)?.let { return@runCatching it }
+        when (name) {
+            "termux_run" -> {
+                val cmd = args.optString("command")
+                if (cmd.isBlank()) return@runCatching "error: command is empty"
+                if (!allowCmd(cmd)) return@runCatching "the owner declined this command"
+                val x = Termux.execWait(act, cmd, 120000)
+                if (x == null) { logCmd(cmd, -1, "no reply"); "error: no reply from Termux" }
+                else { logCmd(cmd, x.first, x.second.takeLast(160)); "exit ${x.first}\n" + x.second.takeLast(1500) }
+            }
+            "auto_boot" -> autoBootstrap(act, true).takeLast(3000)
+            "recipe" -> {
+                val r = Store.recipes.firstOrNull { it.name.equals(args.optString("name"), true) } ?: return@runCatching "error: no recipe named '${args.optString("name")}'"
+                runRecipe(act, r, args.optString("step", "check"))
+            }
+            "list_recipes" -> Store.recipes.joinToString("\n") { it.name + (if (it.port > 0) " :${it.port}" else "") + (if (it.notes.isNotBlank()) " — " + it.notes.take(80) else "") }.ifBlank { "(none)" }
+            "read_file" -> {
+                val p = args.optString("path").let { if (it.startsWith("~/")) "\$HOME/" + it.removePrefix("~/") else it }.replace("\"", "")
+                val x = Termux.execWait(act, "f=\"§P\"; if [ -f \"§f\" ]; then head -c 4000 \"§f\"; else echo 'file not found'; fi".replace("§P", p).replace('§', '$'), 30000)
+                x?.second ?: "error: no reply from Termux"
+            }
+            "memory_search" -> Memory.recall(args.optString("query"), 5).joinToString("\n").ifBlank { "(no related notes)" }
+            "memory_save" -> { Memory.add(args.optString("title"), args.optString("body"), "assistant"); "saved" }
+            "inventory" -> Store.inventory.ifBlank { "(not scanned yet: ask the owner to run the programs scan)" }.take(3500)
+            "providers" -> Store.provs.joinToString("\n") { p ->
+                val ok = p.models.count { Store.okAt.containsKey(p.id + "|" + it) }
+                p.name + ": " + p.models.size + " models, $ok worked" + (Store.provState[p.id]?.let { " [" + Health.label(it.substringBefore('|')) + "]" } ?: "")
+            }
+            "ask_model" -> autoCall(act, listOf(Msg("user", args.optString("prompt"))), emptyList(), args.optString("task", "chat").ifBlank { "chat" }).fold({ it.take(3000) + "\n[" + Store.lastRoute + "]" }, { "error: " + (it.message ?: "") })
+            "web_learn" -> webLearn(act, args.optString("query"))
+            "web_fetch" -> webFetch(args.optString("url"))
+            "raptor_scan" -> runRaptor(act, args.optString("mode", "scan"), args.optString("path"))
+            "todo_add" -> { addTodo(args.optString("text")); "added" }
+            "todo_list" -> todosForPrompt()
+            "todo_done" -> { toggleTodo(args.optString("id")); "ok" }
+            "git_clone" -> repoClone(act, args.optString("url"), args.optString("path"))
+            "repo_scan" -> repoScan(act, args.optString("path"))
+            "repo_find" -> repoFind(act, args.optString("path"), args.optString("query"))
+            "repo_edit" -> repoEdit(act, args.optString("path"), args.optString("file"), args.optString("find"), args.optString("replace"), args.optBoolean("all", false))
+            "repo_diff" -> repoDiff(act, args.optString("path"))
+            "repo_commit" -> repoCommit(act, args.optString("path"), args.optString("message"))
+            "repo_push" -> repoPush(act, args.optString("path"))
+            "repo_auth" -> { val a = repoAuth(act); repoAuthMessage(a) }
+            "web_search" -> webSearch(args.optString("query"), args.optString("source", "wiki"))
+            "write_file" -> writeFileTool(act, args.optString("path"), args.optString("content"))
+            "scaffold" -> scaffoldTool(act, args.optString("kind"), args.optString("name"))
+            "phone" -> {
+                if (!allowPhone(args.optString("goal"))) "the owner declined phone control"
+                else { runAgent(act, args.optString("goal")); Store.agentLog.takeLast(6).joinToString("\n") }
+            }
+            "mcp" -> Mcp.call(args.optString("server"), args.optString("tool"), args.optJSONObject("args") ?: JSONObject())
+            "inbox_status" -> MailHub.inboxAll(act)
+            "inbox_clear" -> { TempMail.reset(); InstantMail.reset(); "ok" }
+            "mail_use" -> { MailHub.use(args.optString("service")); "✓ " + MailHub.label(MailHub.current()) }
+            "mail_new" -> {
+                val s = args.optString("service").ifBlank { MailHub.current() }
+                MailHub.newAddress(act, s)
+            }
+            "mail_inbox" -> {
+                val s = args.optString("service").ifBlank { MailHub.current() }
+                MailHub.inbox(act, s)
+            }
+            "mail_wait_code" -> {
+                val s = args.optString("service").ifBlank { MailHub.current() }
+                val c = MailHub.waitForCode(act, args.optString("pattern"), args.optInt("timeout", 120), s)
+                if (c.isBlank()) "⚠ " + t("لم يصل شيء خلال المهلة", "nothing arrived within the timeout") else "✓ " + c
+            }
+            "cloud_signup" -> sbSignupWithMail(act)
+            "skill_learn" -> learnSkillsFromGithub(args.optString("query").ifBlank { "skill" })
+            "security_scan" -> secRun(act, args.optString("tool"), args.optString("target"), args.optString("extra"))
+            "key_status" -> KeyVault.report()
+            "check_updates" -> releasesReport(act)
+            "latest_releases" -> latestReleasesText(args.optString("repos"))
+            "capabilities" -> capabilitiesText(act)
+            "tools_list" -> toolsListText(args.optString("filter"))
+            "web_browse" -> webBrowse(act, args.optString("url"))
+            "web_js" -> webJs(act, args.optString("url"), args.optString("js"))
+            "model_admin" -> modelAdmin(act, args)
+            "expert_task" -> expertTask(act, args.optString("goal"))
+            "image_gen" -> imageGen(act, args.optString("prompt"), args.optString("out"), args.optInt("width", 1024), args.optInt("height", 1024))
+            "video_slideshow" -> videoSlideshow(act, args.optString("images"), args.optString("out"), args.optInt("seconds", 3), args.optString("audio"))
+            "speak" -> ttsSave(act, args.optString("text"), args.optString("out"), args.optString("lang"))
+            "make_video" -> makeVideo(act, args.optString("script"), args.optInt("seconds", 4), args.optString("voice", "off"))
+            "artex_api" -> {
+                val m = args.optString("method", "GET"); val path = args.optString("path", "/api/tasks")
+                val b = args.opt("body")
+                val body = when (b) { is org.json.JSONObject, is org.json.JSONArray -> b.toString(); else -> args.optString("body") }
+                if (!allowArtex(m, path, body)) "the owner declined this ARTEX request" else artexApi(m, path, body)
+            }
+            "kali_run" -> kaliRun(act, args.optString("command"))
+            "pentest_setup" -> pentestSetup(act, args.optString("step", "check"))
+            "pentest_skill" -> { ensurePentestSkill(); PENTEST_SKILL.take(1800) }
+            "scope_set" -> scopeSet(
