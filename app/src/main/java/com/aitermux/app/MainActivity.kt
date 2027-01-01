@@ -63,13 +63,11 @@ class MainActivity : ComponentActivity() {
 
     fun stopSpeaking() { tts?.stop(); Store.speaking = false }
 
-    /** Voices installed for the current language. */
     fun voiceNames(): List<String> = runCatching {
         val lang = if (Store.lang == "ar") "ar" else "en"
         tts?.voices?.filter { it.locale.language == lang }?.map { it.name }?.sorted() ?: emptyList()
     }.getOrDefault(emptyList())
 
-    /** The saved voice, else the first one whose name suggests a female voice. */
     private fun pickVoice(loc: Locale) {
         val vs = runCatching { tts?.voices }.getOrNull() ?: return
         val saved = Store.tokens["tts_voice"]
@@ -84,6 +82,10 @@ class MainActivity : ComponentActivity() {
         runCatching { autoSeedModels() }
         runCatching { ensureArtexSkill(); ensurePentestSkill(); ensureBuiltinSkills() }
         runCatching { ensureFreeLlmApi(this@MainActivity) }
+        // NEW: register every free brain on the phone (FreeLLMAPI, OmniRoute, Ollama, Pollinations, OpenCode, Claude Code, Kilo)
+        lifecycleScope.launch { runCatching { FreeModels.autoRegister(this@MainActivity) } }
+        // NEW: keep the cloud brain synced while the app is open (pull → merge → push)
+        runCatching { CloudMesh.startAutoSync(this@MainActivity) }
         lifecycleScope.launch { runCatching { importBundledLibrary(this@MainActivity) } }
         lifecycleScope.launch {
             runCatching { initSetup(this@MainActivity) }
@@ -95,7 +97,6 @@ class MainActivity : ComponentActivity() {
                 runCatching { autoBootstrap(this@MainActivity) }
             }
         }
-        // Essential providers (FreeLLMAPI by default) are started through Termux right away; the rest start only when used.
         lifecycleScope.launch {
             for (p in Store.provs.toList().filter { Store.essential(it) }) {
                 val se = startAndWait(this@MainActivity, p)
@@ -116,7 +117,6 @@ class MainActivity : ComponentActivity() {
             val ms = withContext(Dispatchers.IO) { runCatching { Api.models(Prov("", "", url, "", "ollama", emptyList())) }.getOrNull() } ?: continue
             Store.provs.add(Prov(uid(), "Ollama $h", url, "", "termux", ms)); Store.save()
         }
-        // Silent refresh: new models are added, vanished ones are kept as "old".
         for (p in Store.provs.toList().filter { !Store.essential(it) }) {
             val rr = withContext(Dispatchers.IO) { runCatching { Api.models(p) } }
             val ms = rr.getOrNull()
