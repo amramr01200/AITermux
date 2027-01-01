@@ -37,6 +37,10 @@
                 <data android:scheme="aitermux" android:host="oauth"/>
             </intent-filter>
         </activity>
+        <activity android:name=".BrainActivity" android:exported="true"
+            android:label="🧠 الذكاء السحابي"
+            android:windowSoftInputMode="adjustResize"
+            android:configChanges="orientation|screenSize|keyboardHidden|locale|layoutDirection"/>
         <service android:name=".KeepAliveService" android:exported="false" android:foregroundServiceType="dataSync"/>
         <provider android:name="androidx.core.content.FileProvider" android:authorities="${applicationId}.fp" android:exported="false" android:grantUriPermissions="true">
             <meta-data android:name="android.support.FILE_PROVIDER_PATHS" android:resource="@xml/file_paths"/>
