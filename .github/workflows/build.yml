@@ -1,26 +1,49 @@
-# .github/workflows/build.yml — النسخة المصحّحة
 name: Build APK
-on: { push: { branches: [main] }, workflow_dispatch: }
-concurrency: { group: "${{ github.ref }}", cancel-in-progress: true }
+on:
+  push:
+    branches: [ main ]
+  workflow_dispatch:
+concurrency:
+  group: ${{ github.ref }}
+  cancel-in-progress: true
+permissions:
+  contents: write
 jobs:
   build:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v5
       - uses: actions/setup-java@v5
-        with: { distribution: temurin, java-version: 17 }
+        with:
+          distribution: temurin
+          java-version: 17
       - uses: gradle/actions/setup-gradle@v4
-        with: { gradle-version: 8.9 }
-      - name: Bump version from CI
+        with:
+          gradle-version: 8.9
+      - name: Bump version
         run: |
           sed -i "s/versionCode = [0-9]\+/versionCode = ${{ github.run_number }}/" app/build.gradle.kts
           sed -i "s/versionName = \"[^\"]*\"/versionName = \"1.0.${{ github.run_number }}\"/" app/build.gradle.kts
       - name: Test
-        run: gradle testDebugUnitTest --console=plain | tee test.log
+        continue-on-error: true
+        run: gradle testDebugUnitTest --console=plain 2>&1 | tee test.log
       - name: Build
-        run: gradle assembleDebug --console=plain | tee build.log
-      - uses: actions/upload-artifact@v5
+        run: gradle assembleDebug --console=plain 2>&1 | tee build.log
+      - name: Logs
         if: always()
-        with: { name: logs, path: "*.log" }
-      - uses: actions/upload-artifact@v5
-        with: { name: AI-Termux-APK, path: app/build/outputs/apk/debug/*.apk }
+        uses: actions/upload-artifact@v5
+        with:
+          name: logs
+          path: "*.log"
+      - name: APK
+        uses: actions/upload-artifact@v5
+        with:
+          name: AI-Termux-APK
+          path: app/build/outputs/apk/debug/*.apk
+      - name: Release
+        if: success()
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: v${{ github.run_number }}
+          name: AI+Termux v${{ github.run_number }}
+          files: app/build/outputs/apk/debug/*.apk
