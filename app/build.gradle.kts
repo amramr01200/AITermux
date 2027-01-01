@@ -31,3 +31,7 @@ dependencies {
     implementation("com.tom-roush:pdfbox-android:2.0.27.0")
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.8.1")
 }
+dependencies {
+    testImplementation("junit:junit:4.13.2")
+    // implementation("androidx.security:security-crypto:1.1.0-alpha06") // لتشفير المفاتيح
+}
