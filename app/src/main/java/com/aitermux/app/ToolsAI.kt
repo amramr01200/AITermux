@@ -84,6 +84,10 @@ Tools:
 - kaggle_tunnel_set {url}: paste the fresh Kaggle /v1 tunnel URL of this session — it is health-checked, registered as a provider and written into opencode.json in one step.
 - kaggle_tunnel_status {}: whether the stored Kaggle tunnel still answers, its latency and models.
 - opencode_sync {}: write Inferway and the Kaggle tunnel into opencode.json (the 1-click .bat equivalent).
+- self_verify {}: a real check of every link you own (shell, tools, local models, providers, routes, cloud space, identity) with the evidence and the fix command for each failure.
+- semsem_boot {full}: link yourself from scratch — install what is missing, register providers, attach local models, create/seed the cloud space, then verify.
+- semsem_heal {}: actually repair every failing check, then verify again.
+- self_update {}: read your latest GitHub release, download the APK and install it.
 MCP tools available:
 """ + Mcp.toolListForPrompt().ifBlank { "(none connected)" } +
     """
@@ -213,6 +217,14 @@ suspend fun runTool(act: MainActivity, name: String, args: JSONObject): String {
             "kaggle_tunnel_set" -> KaggleTunnel.set(act, args.optString("url"))
             "kaggle_tunnel_status" -> KaggleTunnel.status(act)
             "opencode_sync" -> KaggleTunnel.syncOpencode(act)
+            "self_verify" -> SemsemCore.verify(act)
+            "semsem_boot" -> SemsemCore.boot(act, args.optBoolean("full", false))
+            "semsem_heal" -> SemsemCore.heal(act)
+            "self_update" -> SemsemUpdate.checkAndInstall(act)
+            "self_verify" -> SemsemCore.verify(act)
+            "semsem_boot" -> SemsemCore.boot(act, args.optBoolean("full", false))
+            "semsem_heal" -> SemsemCore.heal(act)
+            "self_update" -> SemsemUpdate.checkAndInstall(act)
             else -> unknownToolMessage(name)
         }
     }.getOrElse { "error: " + (it.message ?: "") }

@@ -32,7 +32,10 @@ class MainActivity : ComponentActivity() {
         }
         requestPermissions(arrayOf("com.termux.permission.RUN_COMMAND", Manifest.permission.RECORD_AUDIO, Manifest.permission.POST_NOTIFICATIONS, Manifest.permission.CAMERA), 1)
         handle(intent)
-        lifecycleScope.launch { discover() }
+        lifecycleScope.launch {
+            withContext(Dispatchers.IO) { runCatching { discover() } }
+            withContext(Dispatchers.IO) { runCatching { SemsemCore.boot(this@MainActivity) } }
+        }
         setContent { App(this) }
     }
 

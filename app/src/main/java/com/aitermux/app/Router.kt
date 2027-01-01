@@ -39,21 +39,16 @@ object Router {
     /** Check if a provider is exhausted */
     private fun isProviderExhausted(p: Prov): Boolean {
         if (p.key.isBlank()) return false
-        
-        val badCount = Store.bad.filterKeys { it.startsWith(p.id + "|") }.size
-        val okCount = Store.okAt.filterKeys { it.startsWith(p.id + "|") }.size
-        
-        if (badCount > 5) return true
-        if (okCount > 0 && badCount > okCount * 2) return true
-        
-        val badMsgs = Store.bad.values.filter { it.startsWith(p.id + "|") }
-        val quotaErrors = badMsgs.count { 
-            "quota" in it.lowercase() || "limit" in it.lowercase() || 
-            "payment" in it.lowercase() || "insufficient" in it.lowercase() ||
-            "invalid" in it.lowercase() || "expired" in it.lowercase()
-        }
-        
-        return quotaErrors >= 3
+        val now = System.currentTimeMillis()
+        val live = Store.bad.filterKeys { it.startsWith(p.id + "|") }
+            .filterValues { (it.substringBefore('|').toLongOrNull() ?: 0L) > now }
+        if (live.size > 5) return true
+        val ok = Store.okAt.filterKeys { it.startsWith(p.id + "|") }.size
+        if (ok > 0 && live.size > ok * 2) return true
+        return live.values.count {
+            val k = it.split('|').getOrNull(1) ?: ""
+            k == "key" || k == "purchase" || k == "quota"
+        } >= 3
     }
 
     fun score(task: String, r: Route): Double {
@@ -138,13 +133,8 @@ suspend fun autoCall(act: MainActivity, h: List<Msg>, imgs: List<String>, task: 
         
         lastErr = res.exceptionOrNull()?.message ?: ""
         
-        val errMsg = lastErr.lowercase()
-        if ("quota" in errMsg || "limit" in errMsg || "payment" in errMsg || 
-            "invalid" in errMsg || "expired" in errMsg || "401" in errMsg || "403" in errMsg) {
-            exhaustedProviders.add(r.p.id)
-            Store.bad[r.key] = lastErr.take(200)
-            Store.save()
-        }
+        val kind = Health.kindOf(lastErr)
+        if (kind == "key" || kind == "purchase") exhaustedProviders.add(r.p.id)
     }
     
     if (exhaustedProviders.isNotEmpty()) {

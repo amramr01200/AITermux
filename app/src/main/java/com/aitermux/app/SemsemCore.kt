@@ -6,10 +6,10 @@ import org.json.JSONArray
 import org.json.JSONObject
 
 /** فحص واحد حقيقي: دليل مش كلام. */
-data class Check(val id: String, val label: String, val ok: Boolean, val evidence: String, val fix: String = "")
+data class SemsemCheck(val id: String, val label: String, val ok: Boolean, val evidence: String, val fix: String = "")
 
 /**
- * قلب «سمسم»: يربط نفسه بنفسه (مزودين → نماذج → مسارات → أدوات → مساحة سحابية → هوية)
+ * قلب «سمسم»: يربط نفسه بنفسه (صدفة → أدوات → نماذج محلية → مزودين → مسارات → مساحة سحابية → هوية)
  * ويتحقق من كل وصلة بدليل من الجهاز نفسه. لا شيء هنا "مفترض".
  */
 object SemsemCore {
@@ -23,23 +23,23 @@ object SemsemCore {
     fun tools(): List<String> = (CORE_TOOLS + SEC_TOOLS + RE_TOOLS).distinct()
 
     private fun pkgFor(b: String): String = when (b) {
-        "python" -> "python"; "node", "npm" -> "nodejs"; "pip" -> "python"
-        "strings" -> "binutils"; "keytool" -> "openjdk-17"
-        "nuclei", "httpx", "subfinder" -> "golang"   // الباقي بـ go install (Provision)
+        "python", "pip" -> "python"
+        "node", "npm" -> "nodejs"
+        "strings" -> "binutils"
+        "keytool" -> "openjdk-17"
+        "nuclei", "httpx", "subfinder" -> "golang"
         else -> b
     }
 
-    // ---------- 1) فحوصات حقيقية ----------
-
-    private suspend fun shell(act: MainActivity): Check {
+    private suspend fun shell(act: MainActivity): SemsemCheck {
         val x = runCatching { Termux.execWait(act, "echo SEMSEM_OK", 20000) }.getOrNull()
         val ok = x != null && "SEMSEM_OK" in x.second
-        return Check("shell", "صدفة (Termux / البيئة الداخلية)", ok,
+        return SemsemCheck("shell", "صدفة (Termux / البيئة الداخلية)", ok,
             if (ok) "echo SEMSEM_OK → ok" else "لا رد من الصدفة",
             "ثبّت Termux من F-Droid وافتحه مرة، أو حوّل البيئة من الإعدادات")
     }
 
-    private suspend fun binaries(act: MainActivity): List<Check> {
+    private suspend fun binaries(act: MainActivity): List<SemsemCheck> {
         val script = tools().joinToString("; ") { b ->
             "printf '%s=' $b; command -v $b >/dev/null 2>&1 && echo yes || echo no"
         }
@@ -49,24 +49,25 @@ object SemsemCore {
         }.toMap()
         return tools().map { b ->
             val yes = map[b] == "yes"
-            Check("bin:$b", "أداة: $b", yes, if (yes) "command -v → موجود" else "غير موجود",
+            SemsemCheck("bin:$b", "أداة: $b", yes,
+                if (yes) "command -v → موجود" else "غير موجود",
                 "pkg install -y " + pkgFor(b))
         }
     }
 
-    private suspend fun localModels(act: MainActivity): Check {
+    private suspend fun localModels(act: MainActivity): SemsemCheck {
         val ol = runCatching { Termux.execWait(act, Boot.ollamaStartCommand(), 90000) }.getOrNull()
         val listed = Boot.ollamaModels(ol?.second.orEmpty())
         val disk = runCatching { Termux.execWait(act, Boot.ollamaScanCommand(), 60000) }.getOrNull()
         val onDisk = Boot.diskModels(disk?.second.orEmpty().lines())
         val all = (listed + onDisk).distinct()
         if (all.isNotEmpty()) linkOllamaDiskModels(all)
-        return Check("local", "نماذج محلية (Ollama) مربوطة", all.isNotEmpty(),
+        return SemsemCheck("local", "نماذج محلية (Ollama) مربوطة", all.isNotEmpty(),
             if (all.isNotEmpty()) all.take(5).joinToString(", ") + " (${all.size})" else "لا نماذج على القرص",
             "ollama pull qwen2.5:1.5b")
     }
 
-    private suspend fun providers(act: MainActivity): Check = withContext(Dispatchers.IO) {
+    private suspend fun providers(act: MainActivity): SemsemCheck = withContext(Dispatchers.IO) {
         var okProv = 0; var models = 0; val bad = ArrayList<String>()
         for (p in Store.provs.toList()) {
             if (p.url.isBlank()) continue
@@ -78,45 +79,43 @@ object SemsemCore {
             okProv++; models += ms.size
         }
         Store.save(); SelfCatalog.invalidate()
-        Check("providers", "المزودون + النماذج", okProv > 0 && models > 0,
+        SemsemCheck("providers", "المزودون + النماذج", okProv > 0 && models > 0,
             "$okProv مزود يستجيب · $models نموذج" +
                 (if (bad.isNotEmpty()) " · فشل: " + bad.take(3).joinToString(", ") else ""),
             "models_scan {} ثم key_status {}")
     }
 
-    private fun routes(): Check {
+    private fun routes(): SemsemCheck {
         val c = runCatching { Router.candidates("chat") }.getOrDefault(emptyList())
-        return Check("routes", "مسارات دردشة صالحة الآن", c.isNotEmpty(),
+        return SemsemCheck("routes", "مسارات دردشة صالحة الآن", c.isNotEmpty(),
             if (c.isEmpty()) "لا مسار واحد" else c.take(3).joinToString(" · ") { it.p.name + "/" + it.m },
             "أوقف «المجاني فقط» أو أضف مفتاحاً")
     }
 
-    private suspend fun cloud(act: MainActivity): Check = withContext(Dispatchers.IO) {
+    private suspend fun cloud(act: MainActivity): SemsemCheck = withContext(Dispatchers.IO) {
         var sp = spaces()
         if (sp.isEmpty()) runCatching { spaceCreate(Semsem.name() + " brain") }.getOrNull(); sp = spaces()
-        if (sp.isEmpty()) return@withContext Check("cloud", "المساحة السحابية", false, "لا مساحة", "cloud_create_link {}")
+        if (sp.isEmpty()) return@withContext SemsemCheck("cloud", "المساحة السحابية", false, "لا مساحة", "cloud_create_link {}")
         val pushes = sp.map { runCatching { spacePush(it) }.getOrNull().orEmpty() }
         val ok = pushes.count { it.startsWith("✓") }
-        Check("cloud", "المساحة السحابية", ok > 0,
+        SemsemCheck("cloud", "المساحة السحابية", ok > 0,
             "$ok/${sp.size} مساحة قبلت الرفع · supabase=" + (if (sbToken() != null) "✓" else "✗"),
             "brain_sync {}")
     }
 
-    private fun identity(): Check {
+    private fun identity(): SemsemCheck {
         Store.tokens["semsem_name"] = Semsem.name()
         if (Store.tokens["semsem_owner"].isNullOrBlank()) Store.tokens["semsem_owner"] = Semsem.owner()
-        Store.selKey = "AUTO"          // سمسم هو المتصدر
-        Store.toolsOn = true           // وبيستخدم أدواته
+        Store.selKey = "AUTO"
+        Store.toolsOn = true
         Store.autoLearn = true
         Store.save(); SelfCatalog.invalidate()
-        return Check("identity", "سمسم متصدر المحادثة", Store.selKey == "AUTO" && Store.toolsOn,
+        return SemsemCheck("identity", "سمسم متصدر المحادثة", Store.selKey == "AUTO" && Store.toolsOn,
             "selKey=AUTO · toolsOn=true · persona=" + Semsem.MARK, "")
     }
 
-    // ---------- 2) الواجهة ----------
-
-    private suspend fun runChecks(act: MainActivity): List<Check> {
-        val out = ArrayList<Check>()
+    private suspend fun runChecks(act: MainActivity): List<SemsemCheck> {
+        val out = ArrayList<SemsemCheck>()
         val sh = shell(act); out.add(sh)
         if (sh.ok) {
             out.addAll(binaries(act))
@@ -129,19 +128,22 @@ object SemsemCore {
         return out
     }
 
-    private fun save(checks: List<Check>) {
+    private fun save(checks: List<SemsemCheck>) {
         val a = JSONArray()
         for (c in checks) a.put(JSONObject().put("id", c.id).put("ok", c.ok).put("ev", c.evidence))
         Store.tokens[STATE] = JSONObject().put("ts", System.currentTimeMillis()).put("checks", a).toString()
         Store.save()
     }
 
-    fun table(checks: List<Check>): String {
+    fun table(checks: List<SemsemCheck>): String {
         val ok = checks.count { it.ok }
         val sb = StringBuilder("🧠 سمسم — تحقّق حقيقي ($ok/${checks.size})\n")
         for (c in checks) sb.append(if (c.ok) "✓ " else "✗ ").append(c.label).append(" — ").append(c.evidence.take(120)).append("\n")
         val fails = checks.filter { !it.ok && it.fix.isNotBlank() }
-        if (fails.isNotEmpty()) { sb.append("\nالإصلاح:\n"); fails.forEach { sb.append("• ").append(it.label).append(" → ").append(it.fix).append("\n") } }
+        if (fails.isNotEmpty()) {
+            sb.append("\nالإصلاح:\n")
+            fails.forEach { sb.append("• ").append(it.label).append(" → ").append(it.fix).append("\n") }
+        }
         return sb.toString()
     }
 
@@ -156,8 +158,10 @@ object SemsemCore {
         if (missing.any { it in setOf("nuclei", "httpx", "subfinder") })
             runCatching { Provision.run(act, false, setOf("sec")) }
         if (before.any { it.id == "local" && !it.ok })
-            runCatching { Termux.execWait(act, detached("ollama pull " + Boot.OLLAMA_MODELS.first() + " > ~/aitermux-ollama-pull.log 2>&1"), 30000) }
-        if (before.any { it.id == "providers" && !it.ok }) { runCatching { FreeModels.autoRegister(act) }; runCatching { autoSeedModels() } }
+            runCatching { Termux.execWait(act, "nohup ollama pull " + Boot.OLLAMA_MODELS.first() + " > ~/aitermux-ollama-pull.log 2>&1 &", 30000) }
+        if (before.any { it.id == "providers" && !it.ok }) {
+            runCatching { FreeModels.autoRegister(act) }; runCatching { autoSeedModels() }
+        }
         if (before.any { it.id == "routes" && !it.ok }) Store.routerFreeOnly = false
         if (before.any { it.id == "cloud" && !it.ok }) runCatching { spaceCreate(Semsem.name() + " brain") }
         Store.save()
@@ -168,8 +172,8 @@ object SemsemCore {
     /** التشغيل الكامل: تثبيت + مزودين + محلي + سحابة + ربط + تحقق. */
     suspend fun boot(act: MainActivity, full: Boolean = false): String = withContext(Dispatchers.IO) {
         val sb = StringBuilder("🚀 سمسم بيشتغل…\n")
-        if (full) sb.append(runCatching { Provision.run(act, false, setOf("core", "ai", "sec", "python")) }.getOrElse { "" }
-            .lineSequence().take(8).joinToString("\n")).append("\n")
+        if (full) sb.append(runCatching { Provision.run(act, false, setOf("core", "ai", "sec", "python")) }
+            .getOrElse { "" }.lineSequence().take(8).joinToString("\n")).append("\n")
         sb.append(runCatching { FreeModels.autoRegister(act) }.getOrElse { "" }.lineSequence().take(5).joinToString("\n")).append("\n")
         sb.append(runCatching { autoSeedModels() }.getOrElse { "" }).append("\n")
         sb.append(heal(act)).append("\n")

@@ -43,7 +43,8 @@ object WebVuln {
             
             // 2. Check Security Headers
             sb.appendLine("--- Security Headers ---")
-            val (code, body, headers) = Api.callHR("GET", target, emptyMap())
+            val (code, body, headers) = runCatching { Api.callHR("GET", target, emptyMap()) }
+                .getOrElse { Triple(0, "", emptyMap<String, String>()) }
             
             val requiredHeaders = mapOf(
                 "strict-transport-security" to "HSTS not enabled",
@@ -80,7 +81,7 @@ object WebVuln {
                     break
                 }
             }
-            sb.appendLine("✅ SQL Injection: No obvious vulnerabilities")
+            if (vulnerabilities.none { it.contains("SQL Injection") }) sb.appendLine("✅ SQL Injection: No obvious vulnerabilities")
             
             // XSS test
             val xssPayloads = listOf("<script>alert('xss')</script>", "<img onerror=alert(1)>")
@@ -94,7 +95,7 @@ object WebVuln {
                     break
                 }
             }
-            sb.appendLine("✅ XSS: No obvious reflected vulnerabilities")
+            if (vulnerabilities.none { it.contains("XSS") }) sb.appendLine("✅ XSS: No obvious reflected vulnerabilities")
             sb.appendLine("")
             
             // 4. Check for exposed endpoints

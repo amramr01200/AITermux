@@ -63,6 +63,10 @@ object Provision {
         pkg("net-tools", "sec", "netstat"), pkg("traceroute", "sec"), pkg("tcpdump", "sec"),
         pkg("socat", "sec"), pkg("netcat-openbsd", "sec", "nc"), pkg("hydra", "sec"), pkg("nikto", "sec"),
         pkg("proot-distro", "sec"),
+        pkg("aapt", "sec"), pkg("apksigner", "sec"), pkg("apktool", "sec"),
+        pkg("openjdk-17", "dev", "keytool"),
+        pkg("aapt", "sec"), pkg("apksigner", "sec"), pkg("apktool", "sec"),
+        pkg("openjdk-17", "dev", "keytool"),
 
         pkg("ffmpeg", "media"), pkg("imagemagick", "media", "convert"),
 

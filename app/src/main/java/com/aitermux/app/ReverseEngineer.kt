@@ -94,7 +94,7 @@ object ReverseEngineer {
     }
     
     private suspend fun extractCerts(act: MainActivity, apkPath: String): String {
-        val cmd = "keytool -printcert -jarfile $apkPath 2>/dev/null || echo 'keytool not available'"
+        val cmd = "keytool -printcert -jarfile $apkPath 2>/dev/null || apksigner verify --print-certs $apkPath 2>/dev/null || echo 'no cert tool'"
         val x = Termux.execWait(act, cmd, 30000)
         return x?.second?.take(1500) ?: "Could not extract certificates"
     }
