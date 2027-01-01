@@ -1,28 +1,26 @@
+# .github/workflows/build.yml — النسخة المصحّحة
 name: Build APK
-on:
-  push:
-  workflow_dispatch:
+on: { push: { branches: [main] }, workflow_dispatch: }
+concurrency: { group: "${{ github.ref }}", cancel-in-progress: true }
 jobs:
   build:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-java@v4
+      - uses: actions/checkout@v5
+      - uses: actions/setup-java@v5
         with: { distribution: temurin, java-version: 17 }
       - uses: gradle/actions/setup-gradle@v4
         with: { gradle-version: 8.9 }
-      - name: Build
+      - name: Bump version from CI
         run: |
-          set +e
-          gradle assembleDebug --console=plain > build.log 2>&1
-          code=$?
-          if [ $code -ne 0 ]; then
-            echo "=========== ERRORS ==========="
-            grep -E "^e: |error:|What went wrong" -A3 build.log | head -60
-            echo "=============================="
-          fi
-          exit $code
-      - uses: actions/upload-artifact@v4
-        with:
-          name: AI-Termux-APK
-          path: app/build/outputs/apk/debug/*.apk
+          sed -i "s/versionCode = [0-9]\+/versionCode = ${{ github.run_number }}/" app/build.gradle.kts
+          sed -i "s/versionName = \"[^\"]*\"/versionName = \"1.0.${{ github.run_number }}\"/" app/build.gradle.kts
+      - name: Test
+        run: gradle testDebugUnitTest --console=plain | tee test.log
+      - name: Build
+        run: gradle assembleDebug --console=plain | tee build.log
+      - uses: actions/upload-artifact@v5
+        if: always()
+        with: { name: logs, path: "*.log" }
+      - uses: actions/upload-artifact@v5
+        with: { name: AI-Termux-APK, path: app/build/outputs/apk/debug/*.apk }
