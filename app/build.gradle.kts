@@ -13,7 +13,22 @@ android {
         versionCode = (System.getenv("GITHUB_RUN_NUMBER") ?: "1").toInt()
         versionName = "1.0." + (System.getenv("GITHUB_RUN_NUMBER") ?: "1")
     }
-    buildTypes { release { isMinifyEnabled = false } }
+    val ks = rootProject.file(System.getenv("KEYSTORE_PATH") ?: "semsem.jks")
+    signingConfigs {
+        if (ks.exists()) create("semsem") {
+            storeFile = ks
+            storePassword = System.getenv("KEYSTORE_PASS") ?: "semsem123"
+            keyAlias = System.getenv("KEY_ALIAS") ?: "semsem"
+            keyPassword = System.getenv("KEY_PASS") ?: "semsem123"
+        }
+    }
+    buildTypes {
+        release {
+            isMinifyEnabled = false
+            if (ks.exists()) signingConfig = signingConfigs.getByName("semsem")
+        }
+        debug { if (ks.exists()) signingConfig = signingConfigs.getByName("semsem") }
+    }
     compileOptions { sourceCompatibility = JavaVersion.VERSION_17; targetCompatibility = JavaVersion.VERSION_17 }
     kotlinOptions { jvmTarget = "17" }
     buildFeatures { compose = true; buildConfig = true }
@@ -31,8 +46,4 @@ dependencies {
     implementation("com.tom-roush:pdfbox-android:2.0.27.0")
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.8.1")
     testImplementation("junit:junit:4.13.2")
-}
-dependencies {
-    testImplementation("junit:junit:4.13.2")
-    // implementation("androidx.security:security-crypto:1.1.0-alpha06") // لتشفير المفاتيح
 }

@@ -34,7 +34,9 @@ class MainActivity : ComponentActivity() {
         handle(intent)
         lifecycleScope.launch {
             withContext(Dispatchers.IO) { runCatching { discover() } }
-            withContext(Dispatchers.IO) { runCatching { SemsemCore.boot(this@MainActivity) } }
+            val last = Store.tokens["semsem_booted_at"]?.toLongOrNull() ?: 0L
+            if (System.currentTimeMillis() - last > 6 * 3600_000L)
+                withContext(Dispatchers.IO) { runCatching { SemsemCore.boot(this@MainActivity) } }
         }
         setContent { App(this) }
     }
