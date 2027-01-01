@@ -31,19 +31,27 @@ Tools:
 - raptor_scan {mode: scan|agentic, path}: run RAPTOR's security scanner (Semgrep, +LLM validation with "agentic") on a path you own or are authorised to test. Always confirmed by the owner; slow.
 - phone {goal}: operate the phone through the accessibility service (asks the owner first).
 - mcp {server, tool, args}: call a tool on a connected MCP server.
-- inbox_status {}: every temporary inbox (instanttempemail, mohmol, Guerrilla) with its address, likely verification codes, links and text.
+- mail_address {}: the temporary address the app is currently using, and which service it came from.
+- inbox_status {}: every temporary inbox (instanttempemail, mohmol, Guerrilla) with address, likely verification codes, links and text.
 - inbox_clear {}: clear the captured inbox text of the web-based services.
-- mail_use {service: instant|mohmol|guerrilla}: switch which temporary-mail service the app uses.
-- mail_new {service}: create or open a temporary address on that service and return it.
-- mail_inbox {service}: read that service's newest messages with likely verification codes and links.
-- mail_wait_code {pattern, timeout}: wait until a verification code or confirmation link arrives (seconds, default 120).
+- mail_new {}: create or open a temporary address (Guerrilla over its API, or the instanttempemail/mohmol page) and return it.
+- mail_wait_code {pattern, timeout}: wait until a verification code or confirmation link arrives (seconds, default 90).
+- token_renew {provider}: renew one exhausted provider key for real — probe it, rotate to a stored spare key, else prepare a temp-mail account and open the provider's keys page so the new key is captured and saved.
+- token_renew_all {}: check every provider and renew only the ones that are actually dead.
+- key_status {}: the key vault — per provider: how many keys, how many models work, the last real error and whether a spare key exists.
+- brain_sync {}: the real cloud-brain sync — pull and merge from EVERY space (jsonblob, Supabase, GitHub, Kaggle) then push the merged copy back, with no data loss.
+- brain_status {}: which cloud-brain spaces are linked and how much knowledge is stored.
+- kaggle_login {json}: save Kaggle API credentials (paste the whole kaggle.json content).
+- kaggle_push {}; kaggle_pull {}: store / restore the brain as a private Kaggle dataset.
+- models_scan {}: register every free brain on the phone automatically — FreeLLMAPI, OmniRoute, Ollama, Pollinations, OpenCode, Claude Code, Kilo — with no keys.
+- models_cli {}: report which AI CLIs are installed in Termux (opencode, claude, kilo, ollama, node, python3, git).
+- council {goal, task: code|reason|design}: ask several different providers in parallel, then a judge model merges their answers into one; the result is saved to memory.
 - cloud_signup {}: create a Supabase account with the captured temporary address, wait for the confirmation e-mail, confirm and sign in.
 - skill_learn {query}: search GitHub for skill repositories and import their SKILL.md files as plugins (increases your own skills).
 - security_scan {tool: nuclei|httpx|subfinder|katana|naabu|dnsx|tlsx|ffuf|amass|nmap|sqlmap, target, extra}: run an authorised open-source security scan (the owner confirms first; only on targets the owner owns or may test).
-- key_status {}: the key vault — every provider's real state (healthy / key dead / needs credits / quota), its sign-up e-mail and the page to renew, plus the renewal history.
 - check_updates {}: compare GitHub's latest release of each security tool (nuclei, httpx, subfinder, katana, naabu, dnsx, ffuf, amass, sqlmap, tlsx) with the version installed in Termux; reports up-to-date / update available / not installed with links.
 - latest_releases {repos}: latest GitHub release tag, date, link and short notes for owner/name repos (comma separated; empty = the security toolbox).
-• built-in skills (plugins, the owner loads one with /plu <name>): coding (write→run→fix loop), media (image_gen/speak/make_video), web (web_browse/web_js/web_search), pentest, artex, saql.
+- built-in skills (plugins, the owner loads one with /plu <name>): coding (write→run→fix loop), media (image_gen/speak/make_video), web (web_browse/web_js/web_search), pentest, artex, saql.
 - pentest_skill {}: load the built-in "pentest" methodology (Kali, Burp Suite, Caido, SQLMap, Nmap, the scanner toolbox, AI-assisted testing) and return it.
 - capabilities {}: your own capability map — every built-in tool, the shell commands that exist in the active environment, installed toolchains (python/node/clang/git…) with versions, saved recipes, and rules for chaining them. Call it once before writing code or a multi-step plan so you only use what really exists.
 - self_catalog {}: a live snapshot of yourself — providers, models that worked, every tool name, recipes, skills, cloud spaces and memory counts. Call it when the owner asks what you have or who you are.
@@ -62,24 +70,13 @@ Tools:
 - sec_history {}: the last security-related commands from the app's log, with success marks — use it to write an accurate report.
 - report_save {title, body}: save a Markdown report under ~/reports (the owner confirms the write).
 - apk_analyze {path}: static review of an APK stored in the app's scan folder (path "~/scan/<name>.apk", or empty to list what is stored): binary manifest (permissions, exported components, debuggable/backup/cleartext flags), signing certificate, and DEX string findings (http endpoints, exposed keys, weak crypto patterns) ranked by severity. The owner imports the APK from Settings → APK analysis (file picker) first. Use it only on apps the owner owns or is authorised to review.
-- token_renew {provider}: renew one exhausted provider key for real — temp e-mail → sign-up → read the verification code → confirm → capture the new key → save it.
-- token_renew_all {}: check every provider and renew only the keys that are actually dead.
 - web_vuln_scan {target}: comprehensive web vulnerability analysis (XSS, SQLi, headers, endpoints).
 - web_vuln_quick {target, type: xss|sqli|headers}: quick vulnerability check.
-- web_vuln2 {target}: deeper HTTP-level check — security headers, cookie flags, CSRF tokens, reflected XSS, SQL error, open redirect, exposed files (.env, .git), tech fingerprint. Saves the report to memory.
 - cloud_link_all {}: link all cloud spaces and sync intelligence.
 - cloud_create_link {name}: create a new cloud space and auto-link it.
 - merge_provider_ai {}: merge intelligence from all AI providers into the brain.
 - use_all_tools {task}: execute a task using ALL available tools, providers, and cloud intelligence.
 - self_upgrade {}: auto-upgrade skills from web sources (GitHub, Stack Overflow, documentation).
-- brain_sync {}: the real cloud-brain sync — pull and merge from EVERY space (jsonblob, Supabase, GitHub, Kaggle) then push the merged copy back, with no data loss.
-- brain_spaces {action: list|add|remove, kind, name, ref, id}: manage the cloud-brain nodes (kind: jsonblob|supabase|github|kaggle).
-- kaggle_login {user, key, slug}: save Kaggle API credentials (or pass a whole kaggle.json as `key`).
-- kaggle_push {}; kaggle_pull {}: store / restore the brain as a private Kaggle dataset.
-- models_scan {}: detect the free AI CLIs installed in Termux (opencode, claude, kilo, ollama, codex, gemini), the local free servers (FreeLLMAPI, OmniRoute) and keyless cloud models, and add them as providers automatically.
-- council {task, prompt, n}: ask several providers in parallel, then have a judge model merge their answers into one; the result is saved to memory.
-- self_test {}: ping the top models for real and record what works, so the router stops guessing.
-- brain_ui {}: open the cloud-brain screen (mesh, mail, keys, models, scan).
 MCP tools available:
 """ + Mcp.toolListForPrompt().ifBlank { "(none connected)" } +
     """
@@ -142,26 +139,30 @@ suspend fun runTool(act: MainActivity, name: String, args: JSONObject): String {
                 else { runAgent(act, args.optString("goal")); Store.agentLog.takeLast(6).joinToString("\n") }
             }
             "mcp" -> Mcp.call(args.optString("server"), args.optString("tool"), args.optJSONObject("args") ?: JSONObject())
-            "inbox_status" -> MailHub.inboxAll(act)
-            "inbox_clear" -> { TempMail.reset(); InstantMail.reset(); "ok" }
-            "mail_use" -> { MailHub.use(args.optString("service")); "✓ " + MailHub.label(MailHub.current()) }
-            "mail_new" -> {
-                val s = args.optString("service").ifBlank { MailHub.current() }
-                MailHub.newAddress(act, s)
+            "mail_address" -> MailHub.address().ifBlank { t("لا عنوان بعد", "no address yet") } + " [" + MailHub.active() + "]"
+            "inbox_status" -> MailHub.inbox()
+            "inbox_clear" -> { TempMail.reset(); Mail3.reset(); "ok" }
+            "mail_new" -> MailHub.newAddress()
+            "mail_wait_code" -> MailHub.waitForCode(args.optString("pattern"), args.optInt("timeout", 90))
+            "token_renew" -> {
+                val p = Store.provs.firstOrNull { it.name.equals(args.optString("provider"), true) }
+                    ?: Store.provs.firstOrNull { it.id == args.optString("provider") }
+                    ?: return@runCatching "error: provider not found"
+                RenewFlow.renew(act, p)
             }
-            "mail_inbox" -> {
-                val s = args.optString("service").ifBlank { MailHub.current() }
-                MailHub.inbox(act, s)
-            }
-            "mail_wait_code" -> {
-                val s = args.optString("service").ifBlank { MailHub.current() }
-                val c = MailHub.waitForCode(act, args.optString("pattern"), args.optInt("timeout", 120), s)
-                if (c.isBlank()) "⚠ " + t("لم يصل شيء خلال المهلة", "nothing arrived within the timeout") else "✓ " + c
-            }
+            "token_renew_all" -> RenewFlow.renewAll(act)
+            "key_status" -> KeyVault.report()
+            "brain_sync" -> CloudMesh.sync()
+            "brain_status" -> CloudMesh.status()
+            "kaggle_login" -> Kaggle.saveJson(args.optString("json"))
+            "kaggle_push" -> Kaggle.push()
+            "kaggle_pull" -> Kaggle.pull()
+            "models_scan" -> FreeModels.autoRegister(act)
+            "models_cli" -> FreeModels.cliStatus(act)
+            "council" -> Intelligence.council(act, args.optString("goal"), args.optString("task", "reason"))
             "cloud_signup" -> sbSignupWithMail(act)
             "skill_learn" -> learnSkillsFromGithub(args.optString("query").ifBlank { "skill" })
             "security_scan" -> secRun(act, args.optString("tool"), args.optString("target"), args.optString("extra"))
-            "key_status" -> KeyVault.report()
             "check_updates" -> releasesReport(act)
             "latest_releases" -> latestReleasesText(args.optString("repos"))
             "capabilities" -> capabilitiesText(act)
@@ -183,4 +184,64 @@ suspend fun runTool(act: MainActivity, name: String, args: JSONObject): String {
             "kali_run" -> kaliRun(act, args.optString("command"))
             "pentest_setup" -> pentestSetup(act, args.optString("step", "check"))
             "pentest_skill" -> { ensurePentestSkill(); PENTEST_SKILL.take(1800) }
-            "scope_set" -> scopeSet(
+            "scope_set" -> scopeSet(args.optString("domains"))
+            "sec_history" -> secHistory()
+            "report_save" -> reportSave(act, args.optString("title"), args.optString("body"))
+            "apk_analyze" -> apkAnalyze(act, args.optString("path"))
+            "web_vuln_scan" -> WebVuln.analyzeWebVulnerabilities(act, args.optString("target"))
+            "web_vuln_quick" -> WebVuln.quickScan(act, args.optString("target"), args.optString("type", "xss"))
+            "cloud_link_all" -> CloudLinker.linkAllSpaces(act)
+            "cloud_create_link" -> CloudLinker.createAndLinkSpace(act, args.optString("name", "smart_space_" + uid()))
+            "merge_provider_ai" -> CloudLinker.mergeAllProviderIntelligence(act)
+            "use_all_tools" -> SelfEvolve.useAllToolsForTask(act, args.optString("task"))
+            "self_upgrade" -> SelfEvolve.autoUpgradeSkills(act)
+            "self_catalog" -> SelfCatalog.text()
+            else -> unknownToolMessage(name)
+        }
+    }.getOrElse { "error: " + (it.message ?: "") }
+}
+
+private suspend fun allowPhone(goal: String): Boolean {
+    val d = CompletableDeferred<Boolean>()
+    Store.confirm = Pair(t("السماح للمساعد بتشغيل المتحكم على الهاتف: ", "Let the assistant operate the phone: ") + goal, d)
+    val ok = withTimeoutOrNull(120000) { d.await() } ?: false
+    Store.confirm = null
+    return ok
+}
+
+/**
+ * The tool loop itself, free of Android: [run] executes one tool and returns its text.
+ * [toolLoop] passes runTool; the unit tests pass a fake runner.
+ * Every call found in one reply is executed in order and all results go back in ONE message.
+ */
+internal suspend fun toolLoopWith(
+    h: List<Msg>,
+    call: suspend (List<Msg>) -> Result<String>,
+    run: suspend (String, JSONObject) -> String,
+    limitNote: String = "Tool step limit reached. Last result:\n",
+    maxSteps: Int = 10
+): Result<String> {
+        val base = Semsem.prepare(h)
+    val sys = (base.firstOrNull { it.role == "system" }?.text ?: "") + "\n\n" + toolsPrompt()
+    val msgs = ArrayList<Msg>()
+    msgs.add(Msg("system", sys)); msgs.addAll(base.filter { it.role != "system" })
+    val used = ArrayList<String>()
+    var last = ""
+    for (step in 1..maxSteps) {
+        val res = call(msgs)
+        val txt = res.getOrElse { return res }
+        val calls = parseToolCalls(txt)
+        if (calls.isEmpty()) return Result.success((if (used.isNotEmpty()) "🧰 " + used.joinToString(" → ") + "\n\n" else "") + txt)
+        val blocks = StringBuilder()
+        for (cj in calls) {
+            val (name, args) = normalizeToolCall(cj)
+            used.add(name)
+            val out = runCatching { run(name, args) }.getOrElse { toolErrorText(it) }.take(3000)
+            last = out
+            blocks.append("[tool result: ").append(name).append("]\n").append(out).append("\n\n")
+        }
+        msgs.add(Msg("assistant", txt))
+        msgs.add(Msg("user", blocks.toString() + "Call another tool if needed, otherwise give the final answer."))
+    }
+    return Result.success("🧰 " + used.joinToString(" → ") + "\n\n" + limitNote + last.take(800))
+}
